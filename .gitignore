@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Frontend
+web/node_modules/
+web/dist/
+
+# Runtime artifacts & local state
+data/snapshots/
+data/*.yaml
+data/*.json
+*.log
+
+# SDD scratch & IDE
+.superpowers/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
