@@ -20,7 +20,7 @@ from exilium_pilot.driver.mock import (
 from exilium_pilot.models.common import Point, Rect, TaskOutcome, TaskStatus
 from exilium_pilot.models.config import SafetyPolicy
 from exilium_pilot.models.tasks import SupplyStageConfig
-from exilium_pilot.models.vision import OcrBox, TemplateSpec
+from exilium_pilot.models.vision import OcrBox, OcrResult, TemplateSpec
 from exilium_pilot.navigation.healer import DeterministicHealer
 from exilium_pilot.navigation.page_graph import PageGraph
 from exilium_pilot.navigation.schema import (
@@ -932,3 +932,170 @@ def test_task_runner_lifecycle_and_emergency_stop(tmp_path: Path) -> None:
     assert res_done is not None and res_done.outcome == TaskOutcome.SUCCESS
     assert runner.get_status_snapshot().status == TaskStatus.IDLE
     assert attempt["count"] == 3
+
+
+def test_supply_stage_refuses_blind_click_on_unrecognized_sweep_modal(tmp_path: Path) -> None:
+    ui = _make_supply_ui(tmp_path)
+    tpl_dir, _, _ = _make_templates(tmp_path, ui)
+    sweep_rect = Rect(x=1220, y=890, w=180, h=70)
+
+    scenario = MockScenario(
+        name="unrecognized_sweep_modal",
+        initial_state="stage_screen",
+        counters={"stamina": 100},
+        states={
+            "stage_screen": MockState(
+                id="stage_screen",
+                transitions=[
+                    MockTransition(trigger="click", rect=sweep_rect, next_state="unknown_modal")
+                ],
+            ),
+            "unknown_modal": MockState(id="unknown_modal"),
+        },
+    )
+    state_codes = {"stage_screen": 61, "unknown_modal": 62}
+
+    def frame_provider(state: str, counters: dict[str, int]) -> np.ndarray:
+        del counters
+        frame = make_canvas(bg_bgr=(state_codes[state], 24, 30))
+        if state == "stage_screen":
+            draw_button(frame, sweep_rect, (60, 140, 80), "SWEEP")
+        return frame
+
+    ctrl = ScenarioMockController(scenario=scenario, frame_provider=frame_provider)
+    ocr = _make_region_aware_ocr(
+        {61: [("作战报告", Rect(x=60, y=40, w=180, h=40))], 62: []},
+        ctrl.counters,
+        ui.stamina_roi,
+        ui.stage_cost_roi,
+        stage_cost=20,
+    )
+    event_bus = EventBus()
+    matcher = TemplateMatcher(tpl_dir, event_bus=event_bus)
+    healer = DeterministicHealer(
+        popups=[],
+        matcher=matcher,
+        ocr=ocr,
+        controller=ctrl,
+        snapshot_dir=tmp_path / "snaps",
+        event_bus=event_bus,
+        max_failures_before_pause=1,
+    )
+    page_graph = PageGraph(
+        pages=_make_supply_pages(Rect(x=300, y=300, w=260, h=120)),
+        matcher=matcher,
+        ocr=ocr,
+        controller=ctrl,
+        healer=healer,
+        event_bus=event_bus,
+        step_sleep_fn=lambda _s: None,
+    )
+    ctx = TaskContext(
+        controller=ctrl,
+        matcher=matcher,
+        ocr=ocr,
+        page_graph=page_graph,
+        healer=healer,
+        safety=SafetyPolicy(stamina_floor=0),
+        event_bus=event_bus,
+        stop_event=threading.Event(),
+        sleep_fn=lambda _s: None,
+    )
+
+    task = SupplyStageTask(
+        SupplyStageConfig(
+            resource_type="combat_report",
+            run_mode="sweep_preferred",
+            target_runs=1,
+            entry_mode="source_jump",
+        ),
+        ui=ui,
+        poll_interval_sec=0.0,
+    )
+    result = task.run(ctx)
+
+    assert result.outcome == TaskOutcome.HEALER_PAUSED
+    assert result.metrics["runs_completed"] == 0
+    assert result.metrics["stamina_spent"] == 0
+    click_points = [a.point for a in ctrl.actions if a.kind == "click"]
+    assert len(click_points) == 1  # Only clicked sweep; never blindly clicked (960, 920).
+    assert ui.settlement_continue_point not in click_points
+    assert any(ev.category == "supply.sweep_unrecognized" for ev in event_bus.recent())
+
+
+def test_auto_battle_policy_reads_each_roi_at_most_once_per_tick(tmp_path: Path) -> None:
+    battle_ui = AutoBattleUiConfig(
+        auto_roi=Rect(x=1580, y=20, w=300, h=120),
+        speed_roi=Rect(x=1400, y=20, w=180, h=120),
+        settlement_title_roi=Rect(x=600, y=120, w=720, h=200),
+        settlement_continue_roi=Rect(x=600, y=820, w=720, h=200),
+        settlement_continue_point=Point(x=960, y=920),
+    )
+    roi_calls: list[Rect | None] = []
+
+    class _CountingOcr(LocalOcrEngine):
+        def read_boxes(self, frame: np.ndarray, roi: Rect | None = None) -> OcrResult:
+            roi_calls.append(roi)
+            if roi == battle_ui.auto_roi:
+                return OcrResult(
+                    boxes=[OcrBox(text="自律", box=Rect(x=1620, y=40, w=80, h=40), confidence=0.99)]
+                )
+            if roi == battle_ui.speed_roi:
+                return OcrResult(
+                    boxes=[OcrBox(text="1X", box=Rect(x=1440, y=40, w=60, h=40), confidence=0.99)]
+                )
+            return OcrResult(boxes=[])
+
+    ocr = _CountingOcr(backend=lambda _img: [])
+    ctrl = ScenarioMockController(
+        scenario=MockScenario(
+            name="ocr_count",
+            initial_state="active",
+            states={"active": MockState(id="active")},
+        ),
+        frame_provider=lambda _s, _c: make_canvas(bg_bgr=(10, 20, 30)),
+    )
+    event_bus = EventBus()
+    matcher = TemplateMatcher(tmp_path, event_bus=event_bus)
+    healer = DeterministicHealer(
+        popups=[],
+        matcher=matcher,
+        ocr=ocr,
+        controller=ctrl,
+        snapshot_dir=tmp_path / "snaps",
+        event_bus=event_bus,
+    )
+    page_graph = PageGraph(
+        pages=[],
+        matcher=matcher,
+        ocr=ocr,
+        controller=ctrl,
+        healer=healer,
+        event_bus=event_bus,
+        step_sleep_fn=lambda _s: None,
+    )
+    ctx = TaskContext(
+        controller=ctrl,
+        matcher=matcher,
+        ocr=ocr,
+        page_graph=page_graph,
+        healer=healer,
+        safety=SafetyPolicy(),
+        event_bus=event_bus,
+        stop_event=threading.Event(),
+        sleep_fn=lambda _s: None,
+    )
+
+    policy = AutoBattlePolicy(ui=battle_ui)
+    step_result = policy.step(ctrl.capture(), ctx)
+
+    assert step_result.value == "CONTINUE"
+    # Every distinct ROI (including None for full-frame guardrail) must be read at most once.
+    counts = {roi: roi_calls.count(roi) for roi in roi_calls}
+    assert counts[None] == 1
+    assert counts[battle_ui.settlement_title_roi] == 1
+    assert counts[battle_ui.settlement_continue_roi] == 1
+    assert counts[battle_ui.auto_roi] == 1
+    assert counts[battle_ui.speed_roi] == 1
+    assert all(count <= 1 for count in counts.values())
+    assert len([a for a in ctrl.actions if a.kind == "click"]) == 2

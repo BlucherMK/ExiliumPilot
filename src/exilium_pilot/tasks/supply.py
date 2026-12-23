@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import numpy as np
 from pydantic import BaseModel, Field
 
@@ -9,8 +11,11 @@ from exilium_pilot.models.common import EmergencyStopError, Point, Rect, TaskOut
 from exilium_pilot.models.tasks import ResourceType, SupplyStageConfig
 from exilium_pilot.models.vision import TemplateSpec
 from exilium_pilot.navigation.healer import HardGuardrailError
+from exilium_pilot.navigation.schema import RecoveryAction
 from exilium_pilot.tasks.base import BaseTask, TaskContext, TaskResult, try_match_template
 from exilium_pilot.tasks.battle_policy import AutoBattlePolicy, BattlePolicy, BattleStepResult
+
+_SweepResult = Literal["unavailable", "completed", "unrecognized"]
 
 _MAX_TOTAL_RUNS = 100
 _DEFAULT_STAGE_COST = 20
@@ -121,10 +126,10 @@ class SupplyStageTask(BaseTask):
         frame: np.ndarray,
         ctx: TaskContext,
         target_page: str,
-    ) -> bool:
+    ) -> tuple[_SweepResult, np.ndarray | None]:
         sweep_pt = self._locate_button(frame, ctx, self._ui.sweep_button, _SWEEP_OCR_KEYWORDS)
         if sweep_pt is None:
-            return False
+            return ("unavailable", None)
 
         ctx.check_cancelled()
         ctx.controller.click(sweep_pt)
@@ -143,16 +148,22 @@ class SupplyStageTask(BaseTask):
         )
         if confirm_pt is None:
             continue_hit = ctx.ocr.find_text(confirm_frame, None, _CONTINUE_OCR_KEYWORD)
-            confirm_pt = (
-                continue_hit.box.center
-                if continue_hit is not None
-                else self._ui.settlement_continue_point
+            if continue_hit is not None:
+                confirm_pt = continue_hit.box.center
+
+        if confirm_pt is None:
+            ctx.emit(
+                "WARNING",
+                "supply.sweep_unrecognized",
+                f"Sweep confirmation unrecognized on {target_page!r}; refusing blind click.",
+                resource_type=self.config.resource_type,
             )
+            return ("unrecognized", confirm_frame)
 
         ctx.check_cancelled()
         ctx.controller.click(confirm_pt)
         ctx.sleep_fn(self._poll_interval_sec)
-        return True
+        return ("completed", confirm_frame)
 
     def _enter_battle(
         self,
@@ -262,11 +273,12 @@ class SupplyStageTask(BaseTask):
                         metrics=self._metrics(runs, spent),
                     )
 
-                swept = False
+                sweep_status: _SweepResult = "unavailable"
+                confirm_frame: np.ndarray | None = None
                 if self.config.run_mode == "sweep_preferred":
-                    swept = self._run_sweep(frame, ctx, target_page)
+                    sweep_status, confirm_frame = self._run_sweep(frame, ctx, target_page)
 
-                if swept:
+                if sweep_status == "completed":
                     runs += 1
                     spent += stage_cost
                     ctx.emit(
@@ -279,6 +291,27 @@ class SupplyStageTask(BaseTask):
                     )
                     continue
 
+                if sweep_status == "unrecognized":
+                    assert confirm_frame is not None
+                    recovery = ctx.healer.try_recover(confirm_frame, task_name=self.name)
+                    if recovery == RecoveryAction.HARD_GUARDRAIL_ABORT:
+                        return TaskResult(
+                            outcome=TaskOutcome.HARD_GUARDRAIL_COLLAPSE_PIECES,
+                            summary="Hard guardrail triggered during sweep confirmation recovery.",
+                            metrics=self._metrics(runs, spent),
+                        )
+                    if recovery == RecoveryAction.PAUSED_WITH_SNAPSHOT:
+                        return TaskResult(
+                            outcome=TaskOutcome.HEALER_PAUSED,
+                            summary="Sweep confirmation unrecognized; healer paused with snapshot.",
+                            metrics=self._metrics(runs, spent),
+                        )
+                    return TaskResult(
+                        outcome=TaskOutcome.FAILED,
+                        summary=f"Sweep confirmation modal unrecognized on {target_page}.",
+                        metrics=self._metrics(runs, spent),
+                    )
+
                 if not self._enter_battle(frame, ctx, target_page):
                     return TaskResult(
                         outcome=TaskOutcome.FAILED,
@@ -290,7 +323,9 @@ class SupplyStageTask(BaseTask):
                 for _ in range(self._max_battle_polls):
                     ctx.check_cancelled()
                     battle_frame = ctx.controller.capture()
-                    ctx.guard_no_collapse_pieces(battle_frame, task_name=self.name)
+                    # AutoBattlePolicy.step() is self-guarding; avoid duplicate full-frame OCR.
+                    if not isinstance(self._battle_policy, AutoBattlePolicy):
+                        ctx.guard_no_collapse_pieces(battle_frame, task_name=self.name)
                     step = self._battle_policy.step(battle_frame, ctx)
                     if step == BattleStepResult.VICTORY:
                         won = True
