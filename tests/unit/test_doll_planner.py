@@ -167,6 +167,8 @@ class _RigState:
     source_jump_text: str | None = "获取途径"
     danger_in_mode: str | None = None
     danger_text: str = "消耗坍塌晶条"
+    gold_owned_unreadable: bool = False
+    gold_needed_unreadable: bool = False
     dispatched_supplies: list[SupplyStageConfig] = field(default_factory=list)
     confirm_clicks: list[tuple[str, str]] = field(default_factory=list)
     source_jump_clicks: int = 0
@@ -309,8 +311,12 @@ def _build_harness(
                 else []
             )
         if (w, h) == (ui.gold_owned_roi.w, ui.gold_owned_roi.h):
+            if rig.gold_owned_unreadable:
+                return []
             return [_box(f"{rig.gold_owned:,}", Rect(x=10, y=10, w=150, h=30))]
         if (w, h) == (ui.gold_needed_roi.w, ui.gold_needed_roi.h):
+            if rig.gold_needed_unreadable:
+                return []
             needed = doll.gold_needed_bt if rig.mode == "bt_preview" else doll.gold_needed_lv
             return [_box(f"{needed:,}", Rect(x=10, y=10, w=150, h=30))]
         if (w, h) == (ui.combat_report_ratio_roi.w, ui.combat_report_ratio_roi.h):
@@ -813,3 +819,120 @@ def test_task_runner_dispatches_doll_progression_request(tmp_path: Path) -> None
     assert result.metrics["completed_count"] == 1
     assert result.metrics["goals"][0]["status"] == DollGoalStatus.DONE
     assert runner_default.get_status_snapshot().status == TaskStatus.IDLE
+
+
+@pytest.mark.parametrize(
+    ("gold_owned", "min_reserve", "owned_unreadable", "needed_unreadable"),
+    [
+        (200_000, 50_000, False, True),
+        (0, 0, True, False),
+    ],
+)
+def test_planner_fails_closed_when_gold_ocr_unreadable(
+    tmp_path: Path,
+    gold_owned: int,
+    min_reserve: int,
+    owned_unreadable: bool,
+    needed_unreadable: bool,
+) -> None:
+    ui = _make_refitting_ui()
+    rig = _RigState(
+        dolls={
+            "克罗丽科": _DollSim(name="克罗丽科", level=20, cap=30, gold_needed_lv=20_000),
+            "纳美西丝": _DollSim(name="纳美西丝", level=30, cap=30),
+        },
+        gold_owned=gold_owned,
+        gold_owned_unreadable=owned_unreadable,
+        gold_needed_unreadable=needed_unreadable,
+    )
+    ctx, _, _ = _build_harness(
+        tmp_path,
+        ui,
+        rig,
+        safety=SafetyPolicy(min_gold_reserve=min_reserve, allow_auto_farm=True),
+    )
+    planner = DollProgressionPlanner(
+        DollProgressionConfig(
+            goals=[
+                DollGoal(doll_name="克罗丽科", target_level=30),
+                DollGoal(doll_name="纳美西丝", target_level=30),
+            ]
+        ),
+        ui=ui,
+        supply_task_factory=_make_fake_supply_factory(
+            rig, lambda _c: TaskResult(outcome=TaskOutcome.SUCCESS, summary="unexpected")
+        ),
+    )
+    result = planner.run(ctx)
+
+    assert result.outcome == TaskOutcome.PARTIAL_BLOCKED
+    assert rig.confirm_clicks == []
+    assert rig.dispatched_supplies == []
+    assert result.metrics["goals"][0]["status"] == DollGoalStatus.BLOCKED
+    assert result.metrics["goals"][0]["reason"] == "GOLD_UNREADABLE"
+    assert result.metrics["goals"][1]["status"] == DollGoalStatus.DONE
+
+
+def test_planner_waits_ui_settle_after_clicks_and_drags(tmp_path: Path) -> None:
+    ui = _make_refitting_ui()
+    rig = _RigState(
+        dolls={
+            "Missing": _DollSim(name="Missing", level=10, cap=30, listed=False),
+            "托洛洛": _DollSim(name="托洛洛", level=28, cap=30, next_cap=40),
+            "闪电": _DollSim(name="闪电", level=30, cap=30, bt_mat_text="2/10", next_cap=40),
+        },
+        source_jump_text="获取途径",
+    )
+    ctx, _, _ = _build_harness(tmp_path, ui, rig)
+
+    timeline: list[tuple[str, float | None]] = []
+    orig_click = ctx.controller.click
+    orig_drag = ctx.controller.drag
+
+    def tracked_click(pt: Point, *, jitter_px: int = 4) -> None:
+        timeline.append(("click", None))
+        orig_click(pt, jitter_px=jitter_px)
+
+    def tracked_drag(start: Point, end: Point, duration_ms: int = 450) -> None:
+        timeline.append(("drag", None))
+        orig_drag(start, end, duration_ms=duration_ms)
+
+    def finish_bt_supply(cfg: SupplyStageConfig) -> TaskResult:
+        rig.dolls["闪电"].bt_mat_text = "12/10"
+        return TaskResult(outcome=TaskOutcome.SUCCESS, summary="farmed")
+
+    ctx.controller.click = tracked_click  # type: ignore[method-assign]
+    ctx.controller.drag = tracked_drag  # type: ignore[method-assign]
+    ctx.sleep_fn = lambda sec: timeline.append(("sleep", sec))
+
+    orig_click_for_bt = tracked_click
+
+    def tracked_click_with_bt(pt: Point, *, jitter_px: int = 4) -> None:
+        was_bt = rig.mode == "bt_preview"
+        orig_click_for_bt(pt, jitter_px=jitter_px)
+        if was_bt and rig.selected == "闪电" and rig.dolls["闪电"].cap == 40:
+            rig.dolls["闪电"].level = 35
+
+    ctx.controller.click = tracked_click_with_bt  # type: ignore[method-assign]
+
+    planner = DollProgressionPlanner(
+        DollProgressionConfig(
+            goals=[
+                DollGoal(doll_name="Missing", target_level=30),
+                DollGoal(doll_name="托洛洛", target_level=30, allow_breakthrough=False),
+                DollGoal(doll_name="闪电", target_level=35, allow_breakthrough=True),
+            ]
+        ),
+        ui=ui,
+        supply_task_factory=_make_fake_supply_factory(rig, finish_bt_supply),
+        ui_settle_sec=0.35,
+    )
+    result = planner.run(ctx)
+
+    assert result.outcome == TaskOutcome.PARTIAL_BLOCKED
+    action_indices = [i for i, (kind, _) in enumerate(timeline) if kind in ("click", "drag")]
+    assert any(kind == "drag" for kind, _ in timeline)
+    assert len(action_indices) >= 9
+    for idx in action_indices:
+        assert idx + 1 < len(timeline)
+        assert timeline[idx + 1] == ("sleep", 0.35)

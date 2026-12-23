@@ -50,6 +50,7 @@ class ResourceDeficit(BaseModel):
 
     gold_needed: int = 0
     gold_owned: int = 0
+    gold_unreadable: bool = False
     combat_report_short: bool = False
     breakthrough_mat_short: bool = False
 
@@ -122,6 +123,7 @@ class DollProgressionPlanner(BaseTask):
         supply_ui: SupplyUiConfig | None = None,
         supply_task_factory: Callable[[SupplyStageConfig], BaseTask] | None = None,
         max_iterations_per_goal: int = 25,
+        ui_settle_sec: float = 0.35,
     ) -> None:
         self.config = config
         self._ui = ui or RefittingUiConfig()
@@ -130,6 +132,7 @@ class DollProgressionPlanner(BaseTask):
             lambda supply_cfg: SupplyStageTask(supply_cfg, ui=self._supply_ui)
         )
         self._max_iterations_per_goal = max(1, max_iterations_per_goal)
+        self._ui_settle_sec = max(0.0, ui_settle_sec)
 
     @property
     def name(self) -> str:
@@ -188,19 +191,24 @@ class DollProgressionPlanner(BaseTask):
         *,
         mode: Literal["level_up", "breakthrough"],
     ) -> ResourceDeficit:
-        gold_owned = ctx.ocr.read_int(frame, self._ui.gold_owned_roi) or 0
-        gold_needed = ctx.ocr.read_int(frame, self._ui.gold_needed_roi) or 0
+        raw_gold_owned = ctx.ocr.read_int(frame, self._ui.gold_owned_roi)
+        raw_gold_needed = ctx.ocr.read_int(frame, self._ui.gold_needed_roi)
+        gold_unreadable = raw_gold_owned is None or raw_gold_needed is None
+        gold_owned = raw_gold_owned if raw_gold_owned is not None else 0
+        gold_needed = raw_gold_needed if raw_gold_needed is not None else 0
         if mode == "breakthrough":
             bt_short = self._is_material_short(frame, ctx, self._ui.breakthrough_mat_ratio_roi)
             return ResourceDeficit(
                 gold_needed=gold_needed,
                 gold_owned=gold_owned,
+                gold_unreadable=gold_unreadable,
                 breakthrough_mat_short=bt_short,
             )
         report_short = self._is_material_short(frame, ctx, self._ui.combat_report_ratio_roi)
         return ResourceDeficit(
             gold_needed=gold_needed,
             gold_owned=gold_owned,
+            gold_unreadable=gold_unreadable,
             combat_report_short=report_short,
         )
 
@@ -215,11 +223,13 @@ class DollProgressionPlanner(BaseTask):
             if hit is not None:
                 ctx.check_cancelled()
                 ctx.controller.click(hit.box.center)
+                ctx.sleep_fn(self._ui_settle_sec)
                 return True
 
             if scroll_idx < self._ui.max_scrolls:
                 ctx.check_cancelled()
                 ctx.controller.drag(self._ui.doll_list_drag_start, self._ui.doll_list_drag_end)
+                ctx.sleep_fn(self._ui_settle_sec)
         return False
 
     def _open_breakthrough_source(
@@ -230,6 +240,7 @@ class DollProgressionPlanner(BaseTask):
         ctx.guard_no_collapse_pieces(preview_frame, task_name=self.name)
         ctx.check_cancelled()
         ctx.controller.click(self._ui.missing_breakthrough_mat_point)
+        ctx.sleep_fn(self._ui_settle_sec)
 
         popup_frame = ctx.controller.capture()
         ctx.guard_no_collapse_pieces(popup_frame, task_name=self.name)
@@ -245,6 +256,7 @@ class DollProgressionPlanner(BaseTask):
         if jump_pt is not None:
             ctx.check_cancelled()
             ctx.controller.click(jump_pt)
+            ctx.sleep_fn(self._ui_settle_sec)
             return "source_jump"
         return "supply_hub"
 
@@ -382,6 +394,7 @@ class DollProgressionPlanner(BaseTask):
                 mode = "breakthrough"
                 ctx.check_cancelled()
                 ctx.controller.click(self._ui.open_breakthrough_point)
+                ctx.sleep_fn(self._ui_settle_sec)
                 preview_frame = ctx.controller.capture()
                 ctx.guard_no_collapse_pieces(preview_frame, task_name=self.name)
                 ctx.publish_frame(preview_frame, page_id="refitting_breakthrough")
@@ -389,17 +402,24 @@ class DollProgressionPlanner(BaseTask):
                 mode = "level_up"
                 ctx.check_cancelled()
                 ctx.controller.click(self._ui.open_level_up_point)
+                ctx.sleep_fn(self._ui_settle_sec)
                 lv_frame = ctx.controller.capture()
                 ctx.guard_no_collapse_pieces(lv_frame, task_name=self.name)
                 ctx.publish_frame(lv_frame, page_id="refitting_level_up")
 
                 ctx.check_cancelled()
                 ctx.controller.click(self._ui.preview_max_level_point)
+                ctx.sleep_fn(self._ui_settle_sec)
                 preview_frame = ctx.controller.capture()
                 ctx.guard_no_collapse_pieces(preview_frame, task_name=self.name)
                 ctx.publish_frame(preview_frame, page_id="refitting_level_up")
 
             deficit = self._read_deficit(preview_frame, ctx, mode=mode)
+
+            # Fail closed if either gold balance or upgrade cost could not be read via OCR.
+            if deficit.gold_unreadable:
+                self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "GOLD_UNREADABLE")
+                return None
 
             # Priority 1: Never allow gold balance to drop below min_gold_reserve.
             if deficit.gold_owned - deficit.gold_needed < ctx.safety.min_gold_reserve:
@@ -478,6 +498,7 @@ class DollProgressionPlanner(BaseTask):
 
             ctx.check_cancelled()
             ctx.controller.click(confirm_pt)
+            ctx.sleep_fn(self._ui_settle_sec)
             ctx.emit(
                 "INFO",
                 "planner.confirmed",
