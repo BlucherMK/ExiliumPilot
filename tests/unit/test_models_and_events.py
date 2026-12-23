@@ -59,6 +59,15 @@ def test_safety_policy_immutable_hard_locks() -> None:
     with pytest.raises(ValidationError):
         SafetyPolicy(unexpected_override=True)  # type: ignore[call-arg]
 
+    with pytest.raises(ValidationError):
+        policy.forbid_collapse_pieces = False  # type: ignore[misc]
+
+    with pytest.raises(ValidationError):
+        policy.forbid_neural_core = False  # type: ignore[misc]
+
+    with pytest.raises(ValidationError):
+        policy.allow_stamina_refill = True  # type: ignore[misc]
+
 
 def test_rect_geometry_helpers() -> None:
     rect = Rect(x=10, y=20, w=100, h=50)
@@ -236,10 +245,12 @@ async def test_event_bus_unsubscribe_on_cancel(event_bus: EventBus) -> None:
     task = asyncio.create_task(consumer())
     await started.wait()
     await asyncio.sleep(0)
+    assert event_bus.subscriber_count == 1
 
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert event_bus.subscriber_count == 0
 
     event_bus.publish(
         EngineEvent(

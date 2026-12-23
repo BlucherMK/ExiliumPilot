@@ -47,6 +47,12 @@ class EventBus:
         self._history: deque[EngineEvent] = deque(maxlen=max_history)
         self._subscribers: list[_Subscriber] = []
 
+    @property
+    def subscriber_count(self) -> int:
+        """Return the current number of active subscribers."""
+        with self._lock:
+            return len(self._subscribers)
+
     def publish(self, event: EngineEvent) -> None:
         """Record an event and schedule delivery to all active async subscribers."""
         with self._lock:

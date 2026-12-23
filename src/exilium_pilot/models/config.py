@@ -12,7 +12,7 @@ from exilium_pilot.models.common import ServerRegion
 class SafetyPolicy(BaseModel):
     """Safety invariants and configurable spending/farming guardrails."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     # Immutable V1 hard locks
     forbid_collapse_pieces: Literal[True] = True
