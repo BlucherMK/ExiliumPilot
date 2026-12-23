@@ -126,9 +126,8 @@ def _is_window_process_elevated(hwnd: int) -> bool:
         return False
     import win32process
 
-    windll = ctypes.windll
-    kernel32 = windll.kernel32
-    advapi32 = windll.advapi32
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
     kernel32.OpenProcess.restype = ctypes.c_void_p
     kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
@@ -151,14 +150,16 @@ def _is_window_process_elevated(hwnd: int) -> bool:
     if pid <= 0:
         return False
 
+    ctypes.set_last_error(0)
     hproc = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not hproc:
-        return int(kernel32.GetLastError()) == _ERROR_ACCESS_DENIED
+        return ctypes.get_last_error() == _ERROR_ACCESS_DENIED
 
     htoken = ctypes.c_void_p()
     try:
+        ctypes.set_last_error(0)
         if not advapi32.OpenProcessToken(hproc, _TOKEN_QUERY, ctypes.byref(htoken)):
-            return int(kernel32.GetLastError()) == _ERROR_ACCESS_DENIED
+            return ctypes.get_last_error() == _ERROR_ACCESS_DENIED
         elevation = ctypes.c_ulong(0)
         returned = ctypes.c_ulong(0)
         ok = advapi32.GetTokenInformation(
@@ -314,6 +315,7 @@ class PrintWindowCapture:
 
     def grab(self) -> np.ndarray:
         """Capture the window via PrintWindow and crop strictly to client-area bounds."""
+        import pywintypes
         import win32gui
         import win32ui
 
@@ -328,12 +330,16 @@ class PrintWindowCapture:
                 f"Client rect offset ({ox},{oy} {cw}x{ch}) exceeds window bounds ({win_w}x{win_h})."
             )
 
-        hwnd_dc = win32gui.GetWindowDC(hwnd)
-        mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
-        save_dc = mfc_dc.CreateCompatibleDC()
-        bitmap = win32ui.CreateBitmap()
-        old_bmp = None
+        hwnd_dc: int | None = None
+        mfc_dc: Any = None
+        save_dc: Any = None
+        bitmap: Any = None
+        old_bmp: Any = None
         try:
+            hwnd_dc = win32gui.GetWindowDC(hwnd)
+            mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
+            save_dc = mfc_dc.CreateCompatibleDC()
+            bitmap = win32ui.CreateBitmap()
             bitmap.CreateCompatibleBitmap(mfc_dc, win_w, win_h)
             old_bmp = save_dc.SelectObject(bitmap)
             user32 = ctypes.windll.user32
@@ -347,12 +353,28 @@ class PrintWindowCapture:
             crop = bgra[oy : oy + ch, ox : ox + cw, :3].copy()
             return crop
         finally:
-            if old_bmp is not None:
-                save_dc.SelectObject(old_bmp)
-            save_dc.DeleteDC()
-            mfc_dc.DeleteDC()
-            win32gui.DeleteObject(bitmap.GetHandle())
-            win32gui.ReleaseDC(hwnd, hwnd_dc)
+            if old_bmp is not None and save_dc is not None:
+                try:
+                    save_dc.SelectObject(old_bmp)
+                except (pywintypes.error, win32ui.error, OSError):
+                    pass
+            if save_dc is not None:
+                try:
+                    save_dc.DeleteDC()
+                except (pywintypes.error, win32ui.error, OSError):
+                    pass
+            if bitmap is not None:
+                try:
+                    handle = bitmap.GetHandle()
+                    if handle:
+                        win32gui.DeleteObject(handle)
+                except (pywintypes.error, win32ui.error, OSError):
+                    pass
+            if hwnd_dc is not None:
+                try:
+                    win32gui.ReleaseDC(hwnd, hwnd_dc)
+                except (pywintypes.error, OSError):
+                    pass
 
     def get_window_info(self) -> WindowInfo:
         """Return metadata including client dimensions and elevation mismatch state."""
@@ -394,6 +416,7 @@ class BitBltCapture:
 
     def grab(self) -> np.ndarray:
         """Capture the foreground client area directly via BitBlt."""
+        import pywintypes
         import win32con
         import win32gui
         import win32ui
@@ -403,12 +426,16 @@ class BitBltCapture:
         if cw <= 0 or ch <= 0:
             raise CaptureBlackFrameError(f"Window client area is empty ({cw}x{ch}).")
 
-        hwnd_dc = win32gui.GetDC(hwnd)
-        mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
-        save_dc = mfc_dc.CreateCompatibleDC()
-        bitmap = win32ui.CreateBitmap()
-        old_bmp = None
+        hwnd_dc: int | None = None
+        mfc_dc: Any = None
+        save_dc: Any = None
+        bitmap: Any = None
+        old_bmp: Any = None
         try:
+            hwnd_dc = win32gui.GetDC(hwnd)
+            mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
+            save_dc = mfc_dc.CreateCompatibleDC()
+            bitmap = win32ui.CreateBitmap()
             bitmap.CreateCompatibleBitmap(mfc_dc, cw, ch)
             old_bmp = save_dc.SelectObject(bitmap)
             save_dc.BitBlt((0, 0), (cw, ch), mfc_dc, (0, 0), win32con.SRCCOPY)
@@ -416,12 +443,28 @@ class BitBltCapture:
             bgra = np.frombuffer(raw_bits, dtype=np.uint8).reshape((ch, cw, 4))
             return bgra[:, :, :3].copy()
         finally:
-            if old_bmp is not None:
-                save_dc.SelectObject(old_bmp)
-            save_dc.DeleteDC()
-            mfc_dc.DeleteDC()
-            win32gui.DeleteObject(bitmap.GetHandle())
-            win32gui.ReleaseDC(hwnd, hwnd_dc)
+            if old_bmp is not None and save_dc is not None:
+                try:
+                    save_dc.SelectObject(old_bmp)
+                except (pywintypes.error, win32ui.error, OSError):
+                    pass
+            if save_dc is not None:
+                try:
+                    save_dc.DeleteDC()
+                except (pywintypes.error, win32ui.error, OSError):
+                    pass
+            if bitmap is not None:
+                try:
+                    handle = bitmap.GetHandle()
+                    if handle:
+                        win32gui.DeleteObject(handle)
+                except (pywintypes.error, win32ui.error, OSError):
+                    pass
+            if hwnd_dc is not None:
+                try:
+                    win32gui.ReleaseDC(hwnd, hwnd_dc)
+                except (pywintypes.error, OSError):
+                    pass
 
     def get_window_info(self) -> WindowInfo:
         """Return metadata including client dimensions and elevation mismatch state."""
@@ -455,7 +498,7 @@ def _client_to_virtual_desktop(hwnd: int, x: int, y: int) -> tuple[int, int]:
 def _default_send_input(event: dict[str, Any]) -> None:
     if sys.platform != "win32":
         raise RuntimeError("SendInput is only supported on Windows.")
-    user32 = ctypes.windll.user32
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
     kind = str(event["kind"])
     hwnd = int(event.get("hwnd", 0))
 
@@ -494,7 +537,22 @@ def _default_send_input(event: dict[str, Any]) -> None:
 
     user32.SendInput.argtypes = [ctypes.c_uint, ctypes.POINTER(_INPUT), ctypes.c_int]
     user32.SendInput.restype = ctypes.c_uint
-    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+    ctypes.set_last_error(0)
+    inserted = int(user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
+    if inserted != 1:
+        err = ctypes.get_last_error()
+        if err == _ERROR_ACCESS_DENIED:
+            raise ElevationMismatchError(
+                f"SendInput rejected with ERROR_ACCESS_DENIED (hwnd={hwnd})."
+            )
+        raise RuntimeError(f"SendInput failed (inserted={inserted}, win32_error={err}).")
+
+
+def _default_client_to_screen(hwnd: int, x: int, y: int) -> tuple[int, int]:
+    import win32gui
+
+    sx, sy = win32gui.ClientToScreen(hwnd, (x, y))
+    return int(sx), int(sy)
 
 
 def _default_post_message(hwnd: int, msg: int, wparam: int, lparam: int) -> None:
@@ -565,12 +623,22 @@ class ForegroundHumanizedInput:
         if not self.dry_run:
             self._send_fn(event)
 
-    def _move_bezier(self, start: Point, end: Point, *, steps: int, step_delay_sec: float) -> None:
+    def _move_bezier(
+        self,
+        start: Point,
+        end: Point,
+        *,
+        steps: int,
+        step_delay_sec: float,
+        on_move: Callable[[Point], None] | None = None,
+    ) -> None:
         path = generate_bezier_path(start, end, steps=steps, rng=self._rng)
         for idx, waypoint in enumerate(path):
             self._emergency_stop.check_or_raise()
             client_pt = self._mapper.to_client(waypoint)
             self._send({"kind": "move", "x": client_pt.x, "y": client_pt.y, "hwnd": self.hwnd})
+            if on_move is not None:
+                on_move(client_pt)
             if not self.dry_run and idx < len(path) - 1 and step_delay_sec > 0.0:
                 self._sleep_fn(step_delay_sec)
         self._last_pos = end
@@ -654,7 +722,13 @@ class ForegroundHumanizedInput:
         )
         self._move_bezier(self._last_pos, start, steps=8, step_delay_sec=0.003)
         start_client = self._mapper.to_client(start)
+        last_client_pt = start_client
         button_down = False
+
+        def _track_last_pt(client_pt: Point) -> None:
+            nonlocal last_client_pt
+            last_client_pt = client_pt
+
         try:
             self._emergency_stop.check_or_raise()
             if not self.dry_run:
@@ -669,13 +743,23 @@ class ForegroundHumanizedInput:
                 button_down = True
             steps = 12
             delay_sec = max(0.0, duration_ms / 1000.0) / steps
-            self._move_bezier(start, end, steps=steps, step_delay_sec=delay_sec)
+            self._move_bezier(
+                start,
+                end,
+                steps=steps,
+                step_delay_sec=delay_sec,
+                on_move=_track_last_pt,
+            )
             self._emergency_stop.check_or_raise()
         finally:
             if button_down:
-                end_client = self._mapper.to_client(end)
                 self._send(
-                    {"kind": "mouse_up", "x": end_client.x, "y": end_client.y, "hwnd": self.hwnd}
+                    {
+                        "kind": "mouse_up",
+                        "x": last_client_pt.x,
+                        "y": last_client_pt.y,
+                        "hwnd": self.hwnd,
+                    }
                 )
 
     def scroll(self, pt: Point, delta: int) -> None:
@@ -736,6 +820,7 @@ class PostMessageInput:
         dry_run: bool = False,
         post_fn: Callable[[int, int, int, int], None] | None = None,
         elevation_check_fn: Callable[[int], bool] | None = None,
+        client_to_screen_fn: Callable[[int, int, int], tuple[int, int]] | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         rng: random.Random | None = None,
     ) -> None:
@@ -746,6 +831,7 @@ class PostMessageInput:
         self.dry_run = dry_run
         self._post_fn = post_fn or _default_post_message
         self._elevation_check_fn = elevation_check_fn or check_process_elevation
+        self._client_to_screen_fn = client_to_screen_fn or _default_client_to_screen
         self._sleep_fn = sleep_fn
         self._rng = rng or random.Random()
 
@@ -776,11 +862,17 @@ class PostMessageInput:
         cp = self._mapper.to_client(target)
         lp = _pack_lparam(cp.x, cp.y)
         self._post(_WM_MOUSEMOVE, 0, lp)
-        self._emergency_stop.check_or_raise()
-        self._post(_WM_LBUTTONDOWN, _MK_LBUTTON, lp)
-        if not self.dry_run:
-            self._sleep_fn(press_ms / 1000.0)
-        self._post(_WM_LBUTTONUP, 0, lp)
+        button_down = False
+        try:
+            self._emergency_stop.check_or_raise()
+            if not self.dry_run:
+                self._post(_WM_LBUTTONDOWN, _MK_LBUTTON, lp)
+                button_down = True
+                self._sleep_fn(press_ms / 1000.0)
+            self._emergency_stop.check_or_raise()
+        finally:
+            if button_down:
+                self._post(_WM_LBUTTONUP, 0, lp)
 
     def long_press(self, pt: Point, duration_ms: int) -> None:
         """Post a held left button click at ``pt`` for ``duration_ms``."""
@@ -798,17 +890,22 @@ class PostMessageInput:
         cp = self._mapper.to_client(pt)
         lp = _pack_lparam(cp.x, cp.y)
         self._post(_WM_MOUSEMOVE, 0, lp)
-        self._post(_WM_LBUTTONDOWN, _MK_LBUTTON, lp)
+        button_down = False
         try:
+            self._emergency_stop.check_or_raise()
             if not self.dry_run:
+                self._post(_WM_LBUTTONDOWN, _MK_LBUTTON, lp)
+                button_down = True
                 remaining = max(0.0, duration_ms / 1000.0)
                 while remaining > 0.0:
                     self._emergency_stop.check_or_raise()
                     chunk = min(0.025, remaining)
                     self._sleep_fn(chunk)
                     remaining -= chunk
+            self._emergency_stop.check_or_raise()
         finally:
-            self._post(_WM_LBUTTONUP, 0, lp)
+            if button_down:
+                self._post(_WM_LBUTTONUP, 0, lp)
 
     def drag(self, start: Point, end: Point, duration_ms: int = 450) -> None:
         """Post drag messages along a Bezier trajectory from ``start`` to ``end``."""
@@ -825,23 +922,30 @@ class PostMessageInput:
             },
         )
         sp = self._mapper.to_client(start)
+        last_client_pt = sp
         self._post(_WM_MOUSEMOVE, 0, _pack_lparam(sp.x, sp.y))
-        self._post(_WM_LBUTTONDOWN, _MK_LBUTTON, _pack_lparam(sp.x, sp.y))
+        button_down = False
         try:
+            self._emergency_stop.check_or_raise()
+            if not self.dry_run:
+                self._post(_WM_LBUTTONDOWN, _MK_LBUTTON, _pack_lparam(sp.x, sp.y))
+                button_down = True
             path = generate_bezier_path(start, end, steps=12, rng=self._rng)
             delay_sec = max(0.0, duration_ms / 1000.0) / max(len(path) - 1, 1)
             for idx, wp in enumerate(path):
                 self._emergency_stop.check_or_raise()
                 cp = self._mapper.to_client(wp)
                 self._post(_WM_MOUSEMOVE, _MK_LBUTTON, _pack_lparam(cp.x, cp.y))
+                last_client_pt = cp
                 if not self.dry_run and idx < len(path) - 1 and delay_sec > 0.0:
                     self._sleep_fn(delay_sec)
+            self._emergency_stop.check_or_raise()
         finally:
-            ep = self._mapper.to_client(end)
-            self._post(_WM_LBUTTONUP, 0, _pack_lparam(ep.x, ep.y))
+            if button_down:
+                self._post(_WM_LBUTTONUP, 0, _pack_lparam(last_client_pt.x, last_client_pt.y))
 
     def scroll(self, pt: Point, delta: int) -> None:
-        """Post a WM_MOUSEWHEEL message at ``pt``."""
+        """Post a WM_MOUSEWHEEL message at ``pt`` using screen coordinates in ``lParam``."""
         self._guard()
         _emit_input_event(
             self._event_bus,
@@ -850,7 +954,8 @@ class PostMessageInput:
             payload={"point": pt.model_dump(), "delta": delta, "driver": "post_message"},
         )
         cp = self._mapper.to_client(pt)
-        self._post(_WM_MOUSEWHEEL, (delta & 0xFFFF) << 16, _pack_lparam(cp.x, cp.y))
+        sx, sy = self._client_to_screen_fn(self.hwnd, cp.x, cp.y)
+        self._post(_WM_MOUSEWHEEL, (delta & 0xFFFF) << 16, _pack_lparam(sx, sy))
 
     def press_key(self, vk_code: int) -> None:
         """Post WM_KEYDOWN / WM_KEYUP for ``vk_code``."""
@@ -862,10 +967,17 @@ class PostMessageInput:
             dry_run=self.dry_run,
             payload={"vk_code": vk_code, "press_ms": press_ms, "driver": "post_message"},
         )
-        self._post(_WM_KEYDOWN, vk_code, 0)
-        if not self.dry_run:
-            self._sleep_fn(press_ms / 1000.0)
-        self._post(_WM_KEYUP, vk_code, 0)
+        key_down = False
+        try:
+            self._emergency_stop.check_or_raise()
+            if not self.dry_run:
+                self._post(_WM_KEYDOWN, vk_code, 0)
+                key_down = True
+                self._sleep_fn(press_ms / 1000.0)
+            self._emergency_stop.check_or_raise()
+        finally:
+            if key_down:
+                self._post(_WM_KEYUP, vk_code, 0)
 
 
 class Win32Controller(Controller):
@@ -879,14 +991,19 @@ class Win32Controller(Controller):
         emergency_stop: GlobalEmergencyStop | None = None,
         event_bus: EventBus | None = None,
         *,
-        dry_run: bool = False,
+        dry_run: bool | None = None,
     ) -> None:
+        if dry_run is not None and input_driver.dry_run != dry_run:
+            raise ValueError(
+                f"Win32Controller dry_run ({dry_run}) does not match "
+                f"input_driver.dry_run ({input_driver.dry_run})."
+            )
         self._capture = capture
         self._input_driver = input_driver
         self._mapper = mapper
         self._emergency_stop = emergency_stop or GlobalEmergencyStop()
         self._event_bus = event_bus
-        self._dry_run = dry_run
+        self._dry_run = input_driver.dry_run
 
     @property
     def is_dry_run(self) -> bool:

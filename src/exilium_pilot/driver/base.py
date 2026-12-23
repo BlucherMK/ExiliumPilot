@@ -38,6 +38,11 @@ class CaptureBackend(Protocol):
 class InputDriver(Protocol):
     """Protocol for dispatching mouse and keyboard actions."""
 
+    @property
+    def dry_run(self) -> bool:
+        """Return True when real input dispatch is suppressed."""
+        ...
+
     def click(self, pt: Point, *, jitter_px: int = 4) -> None:
         """Click at a canonical 1920x1080 point with optional truncated jitter."""
         ...

@@ -354,3 +354,163 @@ def test_scenario_mock_controller_state_transitions(tmp_path: Path, event_bus: E
     loaded = MockScenario.from_yaml(yaml_path)
     assert loaded.name == "lobby_to_battle"
     assert loaded.states["lobby"].transitions[0].rect == btn_rect
+
+
+def test_mid_drag_emergency_stop_releases_at_last_sent_waypoint(event_bus: EventBus) -> None:
+    mapper = CoordinateMapper(1280, 720)
+    start = Point(x=150, y=200)
+    end = Point(x=1500, y=900)
+    end_client = mapper.to_client(end)
+
+    # ForegroundHumanizedInput: trigger emergency stop during the 3rd drag move sleep
+    fg_stop = GlobalEmergencyStop()
+    fg_events: list[dict[str, Any]] = []
+    fg_drag_moves = 0
+
+    def fg_sleep(_sec: float) -> None:
+        nonlocal fg_drag_moves
+        if any(e["kind"] == "mouse_down" for e in fg_events):
+            fg_drag_moves += 1
+            if fg_drag_moves == 3:
+                fg_stop.trigger()
+
+    fg_driver = ForegroundHumanizedInput(
+        hwnd=77,
+        mapper=mapper,
+        emergency_stop=fg_stop,
+        event_bus=event_bus,
+        dry_run=False,
+        send_fn=fg_events.append,
+        elevation_check_fn=lambda _hwnd: False,
+        sleep_fn=fg_sleep,
+        rng=random.Random(11),
+    )
+    with pytest.raises(EmergencyStopError):
+        fg_driver.drag(start, end, duration_ms=360)
+
+    fg_moves = [e for e in fg_events if e["kind"] == "move"]
+    fg_ups = [e for e in fg_events if e["kind"] == "mouse_up"]
+    assert len(fg_ups) == 1
+    assert (fg_ups[0]["x"], fg_ups[0]["y"]) == (fg_moves[-1]["x"], fg_moves[-1]["y"])
+    assert (fg_ups[0]["x"], fg_ups[0]["y"]) != (end_client.x, end_client.y)
+
+    # PostMessageInput: same guarantee for WM_LBUTTONUP
+    bg_stop = GlobalEmergencyStop()
+    bg_msgs: list[tuple[int, int, int, int]] = []
+    bg_drag_moves = 0
+
+    def bg_sleep(_sec: float) -> None:
+        nonlocal bg_drag_moves
+        if any(m == 0x0201 for _, m, _, _ in bg_msgs):
+            bg_drag_moves += 1
+            if bg_drag_moves == 3:
+                bg_stop.trigger()
+
+    bg_driver = PostMessageInput(
+        hwnd=77,
+        mapper=mapper,
+        emergency_stop=bg_stop,
+        event_bus=event_bus,
+        dry_run=False,
+        post_fn=lambda h, m, w, lp: bg_msgs.append((h, m, w, lp)),
+        elevation_check_fn=lambda _hwnd: False,
+        sleep_fn=bg_sleep,
+        rng=random.Random(11),
+    )
+    with pytest.raises(EmergencyStopError):
+        bg_driver.drag(start, end, duration_ms=360)
+
+    bg_moves = [lp for _, m, _, lp in bg_msgs if m == 0x0200]
+    bg_ups = [lp for _, m, _, lp in bg_msgs if m == 0x0202]
+    end_lp = ((end_client.y & 0xFFFF) << 16) | (end_client.x & 0xFFFF)
+    assert len(bg_ups) == 1
+    assert bg_ups[0] == bg_moves[-1]
+    assert bg_ups[0] != end_lp
+
+
+def test_win32_controller_rejects_mismatched_dry_run(event_bus: EventBus) -> None:
+    class _DummyCapture:
+        def grab(self) -> np.ndarray:
+            return make_canvas()
+
+        def get_window_info(self) -> WindowInfo:
+            return WindowInfo(
+                hwnd=1,
+                title="Dummy",
+                client_width=CANONICAL_WIDTH,
+                client_height=CANONICAL_HEIGHT,
+            )
+
+    mapper = CoordinateMapper(CANONICAL_WIDTH, CANONICAL_HEIGHT)
+    dry_driver = ForegroundHumanizedInput(
+        hwnd=1,
+        event_bus=event_bus,
+        dry_run=True,
+        send_fn=lambda _e: None,
+        elevation_check_fn=lambda _hwnd: False,
+        sleep_fn=lambda _s: None,
+    )
+    live_driver = ForegroundHumanizedInput(
+        hwnd=1,
+        event_bus=event_bus,
+        dry_run=False,
+        send_fn=lambda _e: None,
+        elevation_check_fn=lambda _hwnd: False,
+        sleep_fn=lambda _s: None,
+    )
+
+    with pytest.raises(ValueError, match="dry_run"):
+        Win32Controller(_DummyCapture(), dry_driver, mapper, dry_run=False)
+    with pytest.raises(ValueError, match="dry_run"):
+        Win32Controller(_DummyCapture(), live_driver, mapper, dry_run=True)
+
+    derived = Win32Controller(_DummyCapture(), dry_driver, mapper)
+    assert derived.is_dry_run is True
+
+
+def test_post_message_scroll_screen_coords_and_stop_cleanup(event_bus: EventBus) -> None:
+    stop = GlobalEmergencyStop()
+    msgs: list[tuple[int, int, int, int]] = []
+    screen_calls: list[tuple[int, int, int]] = []
+
+    def fake_client_to_screen(hwnd: int, x: int, y: int) -> tuple[int, int]:
+        screen_calls.append((hwnd, x, y))
+        return x + 120, y + 60
+
+    def trigger_during_sleep(_sec: float) -> None:
+        stop.trigger()
+
+    bg = PostMessageInput(
+        hwnd=55,
+        mapper=CoordinateMapper(1280, 720),
+        emergency_stop=stop,
+        event_bus=event_bus,
+        dry_run=False,
+        post_fn=lambda h, m, w, lp: msgs.append((h, m, w, lp)),
+        elevation_check_fn=lambda _hwnd: False,
+        client_to_screen_fn=fake_client_to_screen,
+        sleep_fn=trigger_during_sleep,
+        rng=random.Random(3),
+    )
+
+    # scroll() must pack screen coordinates (ClientToScreen) into WM_MOUSEWHEEL lParam
+    bg.scroll(Point(x=960, y=540), delta=-120)
+    assert screen_calls == [(55, 640, 360)]
+    wheel_msgs = [(w, lp) for _, m, w, lp in msgs if m == 0x020A]
+    assert len(wheel_msgs) == 1
+    expected_lp = ((420 & 0xFFFF) << 16) | (760 & 0xFFFF)
+    assert wheel_msgs[0][1] == expected_lp
+    assert wheel_msgs[0][0] == ((-120 & 0xFFFF) << 16)
+
+    # click() posts WM_LBUTTONUP in finally even when stopped mid-hold
+    msgs.clear()
+    with pytest.raises(EmergencyStopError):
+        bg.click(Point(x=960, y=540), jitter_px=0)
+    assert [m for _, m, _, _ in msgs] == [0x0200, 0x0201, 0x0202]
+
+    # press_key() posts WM_KEYUP in finally even when stopped mid-hold
+    stop.reset()
+    msgs.clear()
+    with pytest.raises(EmergencyStopError):
+        bg.press_key(0x20)
+    assert [m for _, m, _, _ in msgs] == [0x0100, 0x0101]
