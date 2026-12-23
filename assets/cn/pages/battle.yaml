@@ -1,0 +1,84 @@
+pages:
+  - id: battle_prep
+    display_name: 战斗整备
+    priority: 25
+    anchors:
+      mode: all_of
+      items:
+        - kind: ocr
+          ocr_text: 出击
+          ocr_roi: { x: 1460, y: 860, w: 400, h: 160 }
+          fuzzy_threshold: 0.75
+    transitions:
+      - target: battle_active
+        cost: 1.0
+        wait_ms: 800
+        action:
+          kind: click_ocr
+          ocr_text: 出击
+          ocr_roi: { x: 1460, y: 860, w: 400, h: 160 }
+      - target: supply_hub
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: press_key
+          vk_code: 0x1B
+
+  - id: battle_active
+    display_name: 战斗中
+    priority: 40
+    anchors:
+      mode: any_of
+      items:
+        - kind: template
+          template:
+            name: battle_auto_toggle
+            path: battle/btn_auto.png
+            roi: { x: 1580, y: 20, w: 300, h: 120 }
+            threshold: 0.82
+        - kind: ocr
+          ocr_text: 回合
+          ocr_roi: { x: 40, y: 20, w: 360, h: 100 }
+          fuzzy_threshold: 0.75
+    transitions:
+      - target: battle_settlement
+        cost: 1.0
+        wait_ms: 1000
+        action:
+          kind: click_point
+          point: { x: 960, y: 900 }
+
+  - id: battle_settlement
+    display_name: 战斗结算
+    priority: 45
+    anchors:
+      mode: any_of
+      items:
+        - kind: ocr
+          ocr_text: 作战完成
+          ocr_roi: { x: 600, y: 120, w: 720, h: 200 }
+          fuzzy_threshold: 0.75
+        - kind: ocr
+          ocr_text: 点击空白处继续
+          ocr_roi: { x: 600, y: 820, w: 720, h: 200 }
+          fuzzy_threshold: 0.75
+    transitions:
+      - target: supply_hub
+        cost: 1.0
+        wait_ms: 600
+        action:
+          kind: click_point
+          point: { x: 960, y: 920 }
+      - target: battle_prep
+        cost: 1.0
+        wait_ms: 600
+        action:
+          kind: click_ocr
+          ocr_text: 再次作战
+          ocr_roi: { x: 1120, y: 840, w: 500, h: 160 }
+      - target: lobby
+        cost: 1.5
+        wait_ms: 600
+        action:
+          kind: press_key
+          vk_code: 0x1B

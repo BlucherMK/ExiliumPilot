@@ -1,0 +1,30 @@
+pages:
+  - id: lobby
+    display_name: 主界面
+    priority: 10
+    anchors:
+      mode: any_of
+      items:
+        - kind: template
+          template:
+            name: lobby_campaign_btn
+            path: lobby/btn_campaign.png
+            roi: { x: 1400, y: 120, w: 460, h: 220 }
+            threshold: 0.82
+        - kind: ocr
+          ocr_text: 战役推进
+          ocr_roi: { x: 1400, y: 120, w: 460, h: 220 }
+          fuzzy_threshold: 0.75
+    transitions:
+      - target: supply_hub
+        cost: 1.0
+        wait_ms: 600
+        action:
+          kind: click_point
+          point: { x: 1620, y: 220 }
+      - target: refitting_room
+        cost: 1.0
+        wait_ms: 600
+        action:
+          kind: click_point
+          point: { x: 1620, y: 420 }

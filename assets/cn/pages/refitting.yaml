@@ -1,0 +1,74 @@
+pages:
+  - id: refitting_room
+    display_name: 整备室
+    priority: 20
+    anchors:
+      mode: any_of
+      items:
+        - kind: template
+          template:
+            name: refitting_room_badge
+            path: refitting/badge_room.png
+            roi: { x: 40, y: 20, w: 420, h: 100 }
+            threshold: 0.82
+        - kind: ocr
+          ocr_text: 整备室
+          ocr_roi: { x: 40, y: 20, w: 420, h: 100 }
+          fuzzy_threshold: 0.75
+    transitions:
+      - target: lobby
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: press_key
+          vk_code: 0x1B
+      - target: refitting_level_up
+        cost: 1.0
+        wait_ms: 450
+        action:
+          kind: click_ocr
+          ocr_text: 升级
+          ocr_roi: { x: 1380, y: 720, w: 480, h: 260 }
+      - target: refitting_breakthrough
+        cost: 1.0
+        wait_ms: 450
+        action:
+          kind: click_ocr
+          ocr_text: 突破
+          ocr_roi: { x: 1380, y: 720, w: 480, h: 260 }
+
+  - id: refitting_level_up
+    display_name: 人形升级
+    priority: 30
+    anchors:
+      mode: all_of
+      items:
+        - kind: ocr
+          ocr_text: 升级
+          ocr_roi: { x: 40, y: 20, w: 420, h: 100 }
+          fuzzy_threshold: 0.75
+    transitions:
+      - target: refitting_room
+        cost: 1.0
+        wait_ms: 400
+        action:
+          kind: press_key
+          vk_code: 0x1B
+
+  - id: refitting_breakthrough
+    display_name: 人形突破
+    priority: 30
+    anchors:
+      mode: all_of
+      items:
+        - kind: ocr
+          ocr_text: 突破
+          ocr_roi: { x: 40, y: 20, w: 420, h: 100 }
+          fuzzy_threshold: 0.75
+    transitions:
+      - target: refitting_room
+        cost: 1.0
+        wait_ms: 400
+        action:
+          kind: press_key
+          vk_code: 0x1B
