@@ -7,6 +7,13 @@ from exilium_pilot.tasks.battle_policy import (
     BattlePolicy,
     BattleStepResult,
 )
+from exilium_pilot.tasks.doll_planner import (
+    DollGoalReport,
+    DollProgressionPlanner,
+    DollStatus,
+    RefittingUiConfig,
+    ResourceDeficit,
+)
 from exilium_pilot.tasks.runner import TaskRunner, TaskStatusSnapshot
 from exilium_pilot.tasks.supply import SupplyStageTask, SupplyUiConfig
 
@@ -16,6 +23,11 @@ __all__ = [
     "BaseTask",
     "BattlePolicy",
     "BattleStepResult",
+    "DollGoalReport",
+    "DollProgressionPlanner",
+    "DollStatus",
+    "RefittingUiConfig",
+    "ResourceDeficit",
     "SupplyStageTask",
     "SupplyUiConfig",
     "TaskContext",
