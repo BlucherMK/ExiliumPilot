@@ -122,16 +122,27 @@ def test_template_matcher_unicode_missing_and_roi_guards(tmp_path: Path) -> None
 
 def test_ocr_number_and_ratio_parsers_handle_noise() -> None:
     assert normalize_numeric_ocr("O40 / 40") == "040/40"
+    assert normalize_numeric_ocr("I20 / l80") == "120/180"
     assert normalize_numeric_ocr("1,250,000") == "1250000"
     assert normalize_numeric_ocr("l2O") == "120"
+    assert normalize_numeric_ocr("Total 1,250") == "Total 1250"
+    assert normalize_numeric_ocr("No. 12.5万") == "No. 12.5万"
+    assert normalize_numeric_ocr("142／180") == "142/180"
     assert normalize_numeric_ocr("invalid") == "invalid"
 
     assert parse_ratio_text("142/180") == (142, 180)
+    assert parse_ratio_text("142／180") == (142, 180)
     assert parse_ratio_text("O40 / 40") == (40, 40)
+    assert parse_ratio_text("I20 / l80") == (120, 180)
     assert parse_ratio_text("Lv.30/30") == (30, 30)
+    assert parse_ratio_text("Level 40/40") == (40, 40)
+    assert parse_ratio_text("Doll 10/20") == (10, 20)
     assert parse_ratio_text("12 / 20") == (12, 20)
     assert parse_ratio_text("invalid") is None
 
+    assert parse_int_text("Total 1,250") == 1250
+    assert parse_int_text("No. 12") == 12
+    assert parse_int_text("No. 12.5万") == 125000
     assert parse_int_text("12.5万") == 125000
     assert parse_int_text("3万") == 30000
     assert parse_int_text("1.2亿") == 120000000
@@ -174,6 +185,35 @@ def test_ocr_find_text_fuzzy_matches_cn_doll_name() -> None:
     ann = DebugAnnotation.model_validate(events[0].payload["annotation"])
     assert ann.kind == "ocr"
     assert ann.roi == roi
+
+
+def test_ocr_read_ratio_and_int_preserve_box_boundaries() -> None:
+    roi = Rect(x=100, y=100, w=400, h=120)
+    frame = make_canvas()
+
+    def split_ratio_backend(_crop: np.ndarray) -> list[OcrBox]:
+        return [
+            OcrBox(text="Level", box=Rect(x=0, y=0, w=80, h=30), confidence=0.96),
+            OcrBox(text="40/40", box=Rect(x=90, y=0, w=80, h=30), confidence=0.95),
+        ]
+
+    def split_token_ratio_backend(_crop: np.ndarray) -> list[OcrBox]:
+        return [
+            OcrBox(text="Level", box=Rect(x=0, y=0, w=80, h=30), confidence=0.96),
+            OcrBox(text="40", box=Rect(x=90, y=0, w=35, h=30), confidence=0.95),
+            OcrBox(text="/", box=Rect(x=128, y=0, w=12, h=30), confidence=0.94),
+            OcrBox(text="40", box=Rect(x=144, y=0, w=35, h=30), confidence=0.95),
+        ]
+
+    def split_int_backend(_crop: np.ndarray) -> list[OcrBox]:
+        return [
+            OcrBox(text="Total", box=Rect(x=0, y=0, w=80, h=30), confidence=0.97),
+            OcrBox(text="1,250", box=Rect(x=90, y=0, w=80, h=30), confidence=0.96),
+        ]
+
+    assert LocalOcrEngine(backend=split_ratio_backend).read_ratio(frame, roi=roi) == (40, 40)
+    assert LocalOcrEngine(backend=split_token_ratio_backend).read_ratio(frame, roi=roi) == (40, 40)
+    assert LocalOcrEngine(backend=split_int_backend).read_int(frame, roi=roi) == 1250
 
 
 def test_annotator_draws_boxes_without_mutating_input_frame() -> None:

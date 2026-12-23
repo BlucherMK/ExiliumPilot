@@ -18,7 +18,13 @@ from exilium_pilot.models.vision import DebugAnnotation, OcrBox, OcrResult
 from exilium_pilot.vision.matcher import clamp_roi
 
 _CONFUSION_TABLE = str.maketrans({"O": "0", "o": "0", "l": "1", "I": "1", "|": "1"})
-_NUMERIC_RUN_RE = re.compile(r"[0-9OolI|./]+")
+_NUMERIC_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z])"
+    r"([0-9OolI|]+(?:[,，.][0-9OolI|]+)*(?:/[0-9OolI|]+(?:[,，.][0-9OolI|]+)*)*)"
+    r"(?![A-Za-z])"
+)
+_SLASH_SPACE_RE = re.compile(r"\s*/\s*")
+_COMMA_RE = re.compile(r"[,，]+")
 _RATIO_RE = re.compile(r"(\d+)/(\d+)")
 _INT_RE = re.compile(r"(\d+(?:\.\d+)?)([万亿])?")
 _CN_UNIT_MULTIPLIERS = {"万": 10_000, "亿": 100_000_000}
@@ -65,16 +71,16 @@ def _default_rapid_ocr_backend(image: np.ndarray) -> list[OcrBox]:
 
 
 def normalize_numeric_ocr(raw: str) -> str:
-    """Clean whitespace/commas and fix digit confusions inside numeric contexts."""
-    compact = re.sub(r"[\s,，]+", "", raw)
+    """Clean numeric separators and fix digit confusions inside standalone numeric tokens."""
+    normalized = _SLASH_SPACE_RE.sub("/", raw.replace("／", "/"))
 
-    def _replace_run(match: re.Match[str]) -> str:
-        token = match.group(0)
+    def _replace_token(match: re.Match[str]) -> str:
+        token = match.group(1)
         if any(ch.isdigit() for ch in token):
-            return token.translate(_CONFUSION_TABLE)
+            return _COMMA_RE.sub("", token).translate(_CONFUSION_TABLE)
         return token
 
-    return _NUMERIC_RUN_RE.sub(_replace_run, compact)
+    return _NUMERIC_TOKEN_RE.sub(_replace_token, normalized)
 
 
 def parse_ratio_text(raw: str) -> tuple[int, int] | None:
@@ -200,7 +206,7 @@ class LocalOcrEngine:
                 return parsed
         if not result.boxes:
             return None
-        return parse_ratio_text("".join(b.text for b in result.boxes))
+        return parse_ratio_text(" ".join(b.text for b in result.boxes))
 
     def read_int(self, frame: np.ndarray, roi: Rect) -> int | None:
         """Read an integer from ``roi``, checking boxes individually then joined."""
@@ -211,7 +217,7 @@ class LocalOcrEngine:
                 return parsed
         if not result.boxes:
             return None
-        return parse_int_text("".join(b.text for b in result.boxes))
+        return parse_int_text(" ".join(b.text for b in result.boxes))
 
     def find_text(
         self,
