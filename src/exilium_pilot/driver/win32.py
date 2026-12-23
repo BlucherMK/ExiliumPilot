@@ -953,9 +953,10 @@ class PostMessageInput:
             dry_run=self.dry_run,
             payload={"point": pt.model_dump(), "delta": delta, "driver": "post_message"},
         )
-        cp = self._mapper.to_client(pt)
-        sx, sy = self._client_to_screen_fn(self.hwnd, cp.x, cp.y)
-        self._post(_WM_MOUSEWHEEL, (delta & 0xFFFF) << 16, _pack_lparam(sx, sy))
+        if not self.dry_run:
+            cp = self._mapper.to_client(pt)
+            sx, sy = self._client_to_screen_fn(self.hwnd, cp.x, cp.y)
+            self._post(_WM_MOUSEWHEEL, (delta & 0xFFFF) << 16, _pack_lparam(sx, sy))
 
     def press_key(self, vk_code: int) -> None:
         """Post WM_KEYDOWN / WM_KEYUP for ``vk_code``."""

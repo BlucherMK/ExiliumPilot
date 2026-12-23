@@ -514,3 +514,22 @@ def test_post_message_scroll_screen_coords_and_stop_cleanup(event_bus: EventBus)
     with pytest.raises(EmergencyStopError):
         bg.press_key(0x20)
     assert [m for _, m, _, _ in msgs] == [0x0100, 0x0101]
+
+    # dry_run=True scroll() must not call client_to_screen_fn or post_fn
+    stop.reset()
+    dry_screen_calls: list[tuple[int, int, int]] = []
+    dry_msgs: list[tuple[int, int, int, int]] = []
+    dry_bg = PostMessageInput(
+        hwnd=55,
+        mapper=CoordinateMapper(1280, 720),
+        emergency_stop=stop,
+        event_bus=event_bus,
+        dry_run=True,
+        post_fn=lambda h, m, w, lp: dry_msgs.append((h, m, w, lp)),
+        elevation_check_fn=lambda _hwnd: False,
+        client_to_screen_fn=lambda h, x, y: dry_screen_calls.append((h, x, y)) or (x, y),
+        sleep_fn=lambda _s: None,
+    )
+    dry_bg.scroll(Point(x=960, y=540), delta=-120)
+    assert dry_screen_calls == []
+    assert dry_msgs == []
