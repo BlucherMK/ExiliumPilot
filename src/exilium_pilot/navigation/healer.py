@@ -269,14 +269,8 @@ class DeterministicHealer:
                     return keyword
         return None
 
-    def try_recover(
-        self,
-        frame: np.ndarray,
-        *,
-        task_name: str = "unknown",
-        annotations: Sequence[DebugAnnotation] = (),
-    ) -> RecoveryAction:
-        """Check hard guardrails, dismiss safe popups, press ESC, or pause with snapshot."""
+    def guard_no_danger_keyword(self, frame: np.ndarray, *, task_name: str = "unknown") -> None:
+        """Raise ``HardGuardrailError`` and emit an ERROR event if a danger keyword is visible."""
         danger_kw = self.has_danger_keyword(frame)
         if danger_kw is not None:
             self._publish(
@@ -289,6 +283,21 @@ class DeterministicHealer:
                     "outcome": TaskOutcome.HARD_GUARDRAIL_COLLAPSE_PIECES.value,
                 },
             )
+            raise HardGuardrailError(
+                f"{TaskOutcome.HARD_GUARDRAIL_COLLAPSE_PIECES.value}: detected {danger_kw!r}"
+            )
+
+    def try_recover(
+        self,
+        frame: np.ndarray,
+        *,
+        task_name: str = "unknown",
+        annotations: Sequence[DebugAnnotation] = (),
+    ) -> RecoveryAction:
+        """Check hard guardrails, dismiss safe popups, press ESC, or pause with snapshot."""
+        try:
+            self.guard_no_danger_keyword(frame, task_name=task_name)
+        except HardGuardrailError:
             return RecoveryAction.HARD_GUARDRAIL_ABORT
 
         all_annotations = list(annotations)

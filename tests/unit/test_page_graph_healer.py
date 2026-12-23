@@ -411,3 +411,54 @@ def test_cn_asset_pack_schema_validates_cleanly() -> None:
 
     # Sanity-check TemplateSpec anchor referencing works with validate_asset_pack.
     _ = TemplateSpec(name="dummy", path="common/dummy.png")
+
+
+def test_page_graph_aborts_when_collapse_piece_modal_overlays_recognized_page(
+    tmp_path: Path,
+) -> None:
+    btn_rect = Rect(x=150, y=150, w=120, h=60)
+    pages = [
+        _page_with_ocr("page_a", "PAGE_A", [_click_transition("page_b", btn_rect.center)]),
+        _page_with_ocr("page_b", "PAGE_B", []),
+    ]
+    ocr = _make_ocr({77: ["PAGE_A", "消耗坍塌晶条购买体力", "确定"]})
+    event_bus = EventBus()
+    ctrl = ScenarioMockController(
+        scenario=MockScenario(
+            name="overlay_danger",
+            initial_state="A",
+            states={
+                "A": MockState(
+                    id="A",
+                    transitions=[MockTransition(trigger="click", rect=btn_rect, next_state="B")],
+                ),
+                "B": MockState(id="B"),
+            },
+        ),
+        frame_provider=lambda _s, _c: make_canvas(bg_bgr=(77, 20, 30)),
+    )
+    matcher = TemplateMatcher(tmp_path)
+    healer = DeterministicHealer(
+        popups=[],
+        matcher=matcher,
+        ocr=ocr,
+        controller=ctrl,
+        snapshot_dir=tmp_path / "snaps_overlay",
+        event_bus=event_bus,
+    )
+    graph = PageGraph(
+        pages=pages,
+        matcher=matcher,
+        ocr=ocr,
+        controller=ctrl,
+        healer=healer,
+        step_sleep_fn=lambda _s: None,
+    )
+
+    # Confirm the corner anchor still matches page_a before calling navigate_to.
+    assert graph.detect_page(make_canvas(bg_bgr=(77, 20, 30))).page_id == "page_a"
+
+    with pytest.raises(HardGuardrailError, match="HARD_GUARDRAIL_COLLAPSE_PIECES"):
+        graph.navigate_to("page_b", max_steps=3)
+    assert ctrl.actions == []
+    assert any(ev.level == "ERROR" for ev in event_bus.recent())

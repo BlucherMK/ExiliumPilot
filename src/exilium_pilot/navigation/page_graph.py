@@ -171,6 +171,8 @@ class PageGraph:
 
         for _ in range(max_steps):
             frame = self._controller.capture()
+            if self._healer is not None:
+                self._healer.guard_no_danger_keyword(frame, task_name=task_name)
             match = self.detect_page(frame)
             current = match.page_id
 
