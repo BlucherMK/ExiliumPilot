@@ -34,6 +34,10 @@ def _extract_bearer_token(header: str | None) -> str | None:
     return parts[1]
 
 
+def _tokens_match(provided: str, expected: str) -> bool:
+    return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
 class ServerSecurityConfig(BaseModel):
     """Resolved bind host, Bearer token, and read-only policy for the HTTP/WS server."""
 
@@ -90,7 +94,7 @@ def verify_read_access(request: Request) -> None:
         return
     assert sec.api_token is not None
     provided = _extract_bearer_token(request.headers.get("authorization"))
-    if provided is None or not secrets.compare_digest(provided, sec.api_token):
+    if provided is None or not _tokens_match(provided, sec.api_token):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing or invalid Bearer token",
@@ -120,7 +124,7 @@ async def verify_ws_access(websocket: WebSocket) -> bool:
     if candidate is None:
         candidate = _extract_bearer_token(websocket.headers.get("authorization"))
 
-    if candidate is not None and secrets.compare_digest(candidate, sec.api_token):
+    if candidate is not None and _tokens_match(candidate, sec.api_token):
         return True
 
     await websocket.close(code=1008, reason="Unauthorized")

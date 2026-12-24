@@ -123,8 +123,16 @@ def run(
         mock_mode=mock,
         scenario_path=scenario,
     )
-    runtime.runner.start(task_req)
-    result = runtime.runner.wait_until_idle()
+    if runtime.emergency_stop is not None:
+        runtime.emergency_stop.start()
+    try:
+        runtime.runner.start(task_req)
+        result = runtime.runner.wait_until_idle()
+    finally:
+        runtime.runner.stop()
+        if runtime.emergency_stop is not None:
+            runtime.emergency_stop.stop()
+        runtime.controller.close()
     if result is None:
         typer.echo("Error: task finished without a result.", err=True)
         raise typer.Exit(code=1)

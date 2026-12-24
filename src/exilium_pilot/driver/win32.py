@@ -1008,7 +1008,11 @@ class Win32Controller(Controller):
 
     @property
     def is_dry_run(self) -> bool:
-        return self._dry_run
+        return bool(self._input_driver.dry_run)
+
+    def set_dry_run(self, dry_run: bool) -> None:
+        self._input_driver.dry_run = dry_run
+        self._dry_run = dry_run
 
     def capture(self) -> np.ndarray:
         self._emergency_stop.check_or_raise()

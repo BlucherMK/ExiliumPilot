@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from typer.testing import CliRunner
 
 from exilium_pilot.core.events import EngineEvent, EventBus
+from exilium_pilot.driver.hotkey import GlobalEmergencyStop
 from exilium_pilot.driver.mock import (
     MockScenario,
     MockState,
@@ -62,6 +63,7 @@ def _build_test_runtime(
     tmp_path: Path,
     *,
     task_gate: threading.Event | None = None,
+    emergency_stop: GlobalEmergencyStop | None = None,
 ) -> tuple[Any, EventBus, Path, Path]:
     from exilium_pilot.server.app import EngineRuntime
 
@@ -94,6 +96,7 @@ def _build_test_runtime(
     controller = ScenarioMockController(
         scenario,
         frame_provider=lambda _state, _counters: frame.copy(),
+        emergency_stop=emergency_stop,
         event_bus=event_bus,
     )
     matcher = TemplateMatcher(templates_dir, event_bus=event_bus)
@@ -146,6 +149,7 @@ def _build_test_runtime(
     runner = TaskRunner(
         context_factory=_ctx_factory,
         event_bus=event_bus,
+        emergency_stop=emergency_stop,
         task_builders={"supply": lambda req: _QuickDummyTask(req, gate=task_gate)},
     )
     runtime = EngineRuntime(
@@ -160,6 +164,7 @@ def _build_test_runtime(
         assets_root=assets_root,
         snapshot_dir=snapshot_dir,
         mock_mode=True,
+        emergency_stop=emergency_stop,
     )
     return runtime, event_bus, templates_dir, snapshot_dir
 
@@ -231,6 +236,15 @@ def test_non_loopback_requires_bearer_token_and_readonly_blocks_mutations(tmp_pa
         assert (
             client.get("/api/status", headers={"Authorization": "Bearer wrong"}).status_code == 401
         )
+        import httpx
+
+        assert (
+            client.get(
+                "/api/status",
+                headers=httpx.Headers([(b"authorization", b"Bearer caf\xe9")]),
+            ).status_code
+            == 401
+        )
         assert (
             client.post(
                 "/api/tasks/start",
@@ -285,7 +299,8 @@ def test_put_config_rejects_unlocking_immutable_safety_locks(tmp_path: Path) -> 
     from exilium_pilot.server.app import create_app
     from exilium_pilot.server.auth import ServerSecurityConfig
 
-    runtime, _, _, _ = _build_test_runtime(tmp_path)
+    gate = threading.Event()
+    runtime, _, _, _ = _build_test_runtime(tmp_path, task_gate=gate)
     app = create_app(
         runtime,
         security=ServerSecurityConfig(host="127.0.0.1"),
@@ -305,14 +320,72 @@ def test_put_config_rejects_unlocking_immutable_safety_locks(tmp_path: Path) -> 
         bad_stamina["safety"]["allow_stamina_refill"] = True
         assert client.put("/api/config", json=bad_stamina).status_code == 422
 
+        # Missing target server asset pack returns 400 and does NOT mutate runtime config.
+        missing_server = AppConfig().model_dump(mode="json")
+        missing_server["server"] = "global"
+        assert client.put("/api/config", json=missing_server).status_code == 400
+        assert runtime.config.server == "cn"
+
+        # Valid update propagates safety.dry_run directly to the live controller.
         valid = AppConfig().model_dump(mode="json")
         valid["safety"]["min_gold_reserve"] = 80_000
-        valid["server"] = "global"
+        valid["safety"]["dry_run"] = True
         ok = client.put("/api/config", json=valid)
         assert ok.status_code == 200
         assert ok.json()["safety"]["min_gold_reserve"] == 80_000
-        assert ok.json()["server"] == "global"
+        assert ok.json()["safety"]["dry_run"] is True
+        assert runtime.controller.is_dry_run is True
+
+        valid["safety"]["dry_run"] = False
+        assert client.put("/api/config", json=valid).status_code == 200
+        assert runtime.controller.is_dry_run is False
+
+        # Config update while a task is RUNNING is rejected with 409 Conflict.
+        start_resp = client.post(
+            "/api/tasks/start",
+            json={"kind": "supply", "resource_type": "combat_report", "target_runs": 1},
+        )
+        assert start_resp.status_code == 200
+        try:
+            busy_resp = client.put("/api/config", json=valid)
+            assert busy_resp.status_code == 409
+        finally:
+            gate.set()
+            runtime.runner.wait_until_idle(timeout=3.0)
+
+        # Valid global asset pack performs an atomic swap and clears the old matcher cache.
+        global_pages = runtime.assets_root / "global" / "pages"
+        global_pages.mkdir(parents=True)
+        (runtime.assets_root / "global" / "manifest.yaml").write_text(
+            "server: global\ncanonical_width: 1920\ncanonical_height: 1080\nocr_lang: en\n",
+            encoding="utf-8",
+        )
+        (global_pages / "lobby.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "pages": [
+                        {
+                            "id": "lobby",
+                            "display_name": "Lobby",
+                            "priority": 10,
+                            "anchors": {
+                                "mode": "all_of",
+                                "items": [{"kind": "ocr", "ocr_text": "Campaign"}],
+                            },
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        old_matcher = runtime.matcher
+        old_matcher._cache["dummy"] = np.zeros((1, 1, 3), dtype=np.uint8)
+        valid["server"] = "global"
+        switched = client.put("/api/config", json=valid)
+        assert switched.status_code == 200
         assert runtime.config.server == "global"
+        assert runtime.matcher is not old_matcher
+        assert old_matcher._cache == {}
 
 
 def test_vision_template_save_blocks_path_traversal(tmp_path: Path) -> None:
@@ -462,6 +535,13 @@ def test_websocket_stream_auth_and_event_delivery(tmp_path: Path) -> None:
             pass
         assert exc_info.value.code == 1008
 
+        with (
+            pytest.raises(WebSocketDisconnect) as exc_non_ascii,
+            client.websocket_connect("/ws/stream?token=中文"),
+        ):
+            pass
+        assert exc_non_ascii.value.code == 1008
+
         with client.websocket_connect("/ws/stream?token=secret") as ws:
             first = ws.receive_json()
             assert first["type"] == "status"
@@ -491,3 +571,64 @@ def test_cli_verify_assets_and_replay_exit_zero() -> None:
         ["replay", "tests/fixtures/demo_scenario.yaml", "--assets", "assets"],
     )
     assert replay_res.exit_code == 0, replay_res.output
+
+
+def test_app_lifespan_starts_and_stops_emergency_stop(tmp_path: Path) -> None:
+    from exilium_pilot.server.app import create_app
+    from exilium_pilot.server.auth import ServerSecurityConfig
+
+    polls = 0
+    polled = threading.Event()
+
+    def _fake_key_state(_vk: int) -> int:
+        nonlocal polls
+        polls += 1
+        polled.set()
+        return 0
+
+    stop = GlobalEmergencyStop(poll_interval_sec=0.01, key_state_fn=_fake_key_state)
+    runtime, _, _, _ = _build_test_runtime(tmp_path, emergency_stop=stop)
+    app = create_app(
+        runtime,
+        security=ServerSecurityConfig(host="127.0.0.1"),
+        web_dist_dir=tmp_path / "no_dist",
+    )
+
+    with TestClient(app):
+        assert polled.wait(timeout=1.0), "Expected GlobalEmergencyStop polling to start in lifespan"
+        assert stop._thread is not None and stop._thread.is_alive()
+
+    assert stop._thread is None
+    assert polls >= 1
+
+
+@pytest.mark.asyncio
+async def test_websocket_hub_serializes_concurrent_sends() -> None:
+    import asyncio
+
+    from exilium_pilot.server.ws import WebSocketHub
+
+    active = 0
+    max_active = 0
+
+    class _FakeWebSocket:
+        async def accept(self) -> None:
+            return None
+
+        async def send_json(self, _payload: dict[str, Any]) -> None:
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            await asyncio.sleep(0.02)
+            active -= 1
+
+    hub = WebSocketHub()
+    ws: Any = _FakeWebSocket()
+    await hub.connect(ws)
+    results = await asyncio.gather(
+        hub.send_json_safe(ws, {"n": 1}),
+        hub.send_json_safe(ws, {"n": 2}),
+        hub.send_json_safe(ws, {"n": 3}),
+    )
+    assert results == [True, True, True]
+    assert max_active == 1

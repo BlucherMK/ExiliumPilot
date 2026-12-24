@@ -29,12 +29,21 @@ def encode_image_b64(frame: np.ndarray, *, ext: str = ".jpg", quality: int = 80)
     return base64.b64encode(buf.tobytes()).decode("ascii")
 
 
+def _render_and_encode_frame(
+    frame: np.ndarray,
+    annotations: Sequence[DebugAnnotation],
+    quality: int = 80,
+) -> str:
+    annotated = render_annotations(frame, annotations)
+    return encode_image_b64(annotated, ext=".jpg", quality=quality)
+
+
 class WebSocketHub:
     """Tracks connected WebSocket viewers and fans out events, status, and <=5 FPS frames."""
 
     def __init__(self, min_interval_sec: float = DEFAULT_FRAME_MIN_INTERVAL_SEC) -> None:
         self.min_interval_sec = max(DEFAULT_FRAME_MIN_INTERVAL_SEC, min_interval_sec)
-        self._clients: set[WebSocket] = set()
+        self._clients: dict[WebSocket, asyncio.Lock] = {}
         self._last_frame_sent_at: float = 0.0
 
     @property
@@ -45,16 +54,22 @@ class WebSocketHub:
     async def connect(self, websocket: WebSocket) -> None:
         """Accept and register a WebSocket viewer."""
         await websocket.accept()
-        self._clients.add(websocket)
+        self._clients[websocket] = asyncio.Lock()
 
     def disconnect(self, websocket: WebSocket) -> None:
         """Remove a WebSocket viewer from the active registry."""
-        self._clients.discard(websocket)
+        self._clients.pop(websocket, None)
 
     async def send_json_safe(self, websocket: WebSocket, payload: dict[str, Any]) -> bool:
-        """Send JSON to one client, discarding it silently if disconnected."""
+        """Send JSON to one client under its per-connection lock, dropping broken peers."""
+        lock = self._clients.get(websocket)
+        if lock is None:
+            return False
         try:
-            await websocket.send_json(payload)
+            async with lock:
+                if websocket not in self._clients:
+                    return False
+                await websocket.send_json(payload)
             return True
         except Exception:  # noqa: BLE001 - isolate broken/disconnected peers
             self.disconnect(websocket)
@@ -88,8 +103,7 @@ class WebSocketHub:
         now = time.monotonic()
         if not force and (now - self._last_frame_sent_at) < self.min_interval_sec:
             return False
-        annotated = render_annotations(frame, annotations)
-        image_b64 = encode_image_b64(annotated, ext=".jpg", quality=quality)
+        image_b64 = await asyncio.to_thread(_render_and_encode_frame, frame, annotations, quality)
         self._last_frame_sent_at = now
         await self.broadcast_json(
             {
@@ -190,17 +204,38 @@ class WebSocketHub:
                         },
                     )
 
-        async def _push_periodic() -> None:
+        async def _push_periodic(initial_status_json: str | None) -> None:
             await accepted.wait()
-            last_status_json: str | None = (
-                json.dumps(status_provider(), sort_keys=True) if status_provider else None
-            )
+            last_status_json = initial_status_json
             last_frame: np.ndarray | None = None
             last_frame_at: float = 0.0
+
+            def _prepare_frame(
+                prev: np.ndarray | None,
+            ) -> tuple[np.ndarray | None, dict[str, Any] | None]:
+                assert frame_provider is not None
+                frame, annotations, page_id = frame_provider()
+                if frame is None:
+                    return (prev, None)
+                if prev is not None and frame.shape == prev.shape and np.array_equal(frame, prev):
+                    return (prev, None)
+                image_b64 = _render_and_encode_frame(frame, annotations, quality=80)
+                return (
+                    frame.copy(),
+                    {
+                        "type": "frame",
+                        "data": {
+                            "image_b64": image_b64,
+                            "page_id": page_id,
+                            "annotations": [ann.model_dump(mode="json") for ann in annotations],
+                        },
+                    },
+                )
+
             while True:
                 await asyncio.sleep(self.min_interval_sec)
                 if status_provider is not None:
-                    current_status = status_provider()
+                    current_status = await asyncio.to_thread(status_provider)
                     encoded = json.dumps(current_status, sort_keys=True)
                     if encoded != last_status_json:
                         last_status_json = encoded
@@ -212,40 +247,23 @@ class WebSocketHub:
                     now = time.monotonic()
                     if (now - last_frame_at) < self.min_interval_sec:
                         continue
-                    frame, annotations, page_id = frame_provider()
-                    if frame is None:
-                        continue
-                    if (
-                        last_frame is not None
-                        and frame.shape == last_frame.shape
-                        and np.array_equal(frame, last_frame)
-                    ):
-                        continue
-                    last_frame = frame.copy()
-                    last_frame_at = now
-                    annotated = render_annotations(frame, annotations)
-                    image_b64 = encode_image_b64(annotated, ext=".jpg", quality=80)
-                    if not await self.send_json_safe(
-                        websocket,
-                        {
-                            "type": "frame",
-                            "data": {
-                                "image_b64": image_b64,
-                                "page_id": page_id,
-                                "annotations": [ann.model_dump(mode="json") for ann in annotations],
-                            },
-                        },
-                    ):
-                        return
+                    last_frame, packet = await asyncio.to_thread(_prepare_frame, last_frame)
+                    if packet is not None:
+                        last_frame_at = now
+                        if not await self.send_json_safe(websocket, packet):
+                            return
 
         forward_task = asyncio.create_task(_forward_events())
         tasks: set[asyncio.Task[None]] = {forward_task}
         try:
             await subscribed.wait()
             await self.connect(websocket)
+            initial_status_json: str | None = None
             if status_provider is not None:
+                initial_status = await asyncio.to_thread(status_provider)
+                initial_status_json = json.dumps(initial_status, sort_keys=True)
                 ok = await self.send_json_safe(
-                    websocket, {"type": "status", "data": status_provider()}
+                    websocket, {"type": "status", "data": initial_status}
                 )
                 if not ok:
                     return
@@ -254,7 +272,7 @@ class WebSocketHub:
             receive_task = asyncio.create_task(_receive_loop())
             tasks.add(receive_task)
             if status_provider is not None or frame_provider is not None:
-                tasks.add(asyncio.create_task(_push_periodic()))
+                tasks.add(asyncio.create_task(_push_periodic(initial_status_json)))
 
             _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:

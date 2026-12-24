@@ -38,10 +38,7 @@ class CaptureBackend(Protocol):
 class InputDriver(Protocol):
     """Protocol for dispatching mouse and keyboard actions."""
 
-    @property
-    def dry_run(self) -> bool:
-        """Return True when real input dispatch is suppressed."""
-        ...
+    dry_run: bool
 
     def click(self, pt: Point, *, jitter_px: int = 4) -> None:
         """Click at a canonical 1920x1080 point with optional truncated jitter."""
@@ -99,6 +96,10 @@ class Controller(ABC):
     @abstractmethod
     def is_dry_run(self) -> bool:
         """Return True when real input dispatch is suppressed."""
+
+    def set_dry_run(self, dry_run: bool) -> None:
+        """Update whether real input dispatch is suppressed at runtime."""
+        raise NotImplementedError(f"{type(self).__name__} does not support set_dry_run().")
 
     def close(self) -> None:
         """Release any background threads or OS handles owned by the controller."""

@@ -6,7 +6,8 @@ import base64
 import json
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -387,32 +388,45 @@ def _status_payload(runtime: EngineRuntime, security: ServerSecurityConfig) -> d
     }
 
 
-def _reload_server_assets(runtime: EngineRuntime, new_config: AppConfig) -> None:
-    runtime.matcher.clear_cache()
+def _prepare_server_assets(
+    runtime: EngineRuntime,
+    new_config: AppConfig,
+    controller: Controller,
+) -> tuple[TemplateMatcher, DeterministicHealer, PageGraph]:
     loader = AssetLoader(runtime.assets_root, server=new_config.server)
     if not (loader.server_dir / "manifest.yaml").is_file():
-        return
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Asset pack not found for server {new_config.server!r}.",
+        )
+    errors = loader.validate_asset_pack(require_templates=False)
+    if errors:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid asset pack for server {new_config.server!r}: {'; '.join(errors)}",
+        )
     manifest = loader.load_manifest()
     pages = loader.load_pages()
     popups = loader.load_popups()
-    runtime.matcher = TemplateMatcher(loader.templates_dir, event_bus=runtime.event_bus)
-    runtime.healer = DeterministicHealer(
+    new_matcher = TemplateMatcher(loader.templates_dir, event_bus=runtime.event_bus)
+    new_healer = DeterministicHealer(
         popups=popups,
-        matcher=runtime.matcher,
+        matcher=new_matcher,
         ocr=runtime.ocr,
-        controller=runtime.controller,
+        controller=controller,
         snapshot_dir=runtime.snapshot_dir,
         event_bus=runtime.event_bus,
         danger_keywords=manifest.danger_keywords,
     )
-    runtime.page_graph = PageGraph(
+    new_page_graph = PageGraph(
         pages=pages,
-        matcher=runtime.matcher,
+        matcher=new_matcher,
         ocr=runtime.ocr,
-        controller=runtime.controller,
-        healer=runtime.healer,
+        controller=controller,
+        healer=new_healer,
         event_bus=runtime.event_bus,
     )
+    return new_matcher, new_healer, new_page_graph
 
 
 def create_app(
@@ -425,7 +439,19 @@ def create_app(
     hub = WebSocketHub()
     dist_dir = web_dist_dir if web_dist_dir is not None else Path("web/dist")
 
-    app = FastAPI(title="ExiliumPilot", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if runtime.emergency_stop is not None:
+            runtime.emergency_stop.start()
+        try:
+            yield
+        finally:
+            runtime.runner.stop()
+            if runtime.emergency_stop is not None:
+                runtime.emergency_stop.stop()
+            runtime.controller.close()
+
+    app = FastAPI(title="ExiliumPilot", version="0.1.0", lifespan=lifespan)
     app.state.runtime = runtime
     app.state.security = sec
     app.state.ws_hub = hub
@@ -441,10 +467,58 @@ def create_app(
     @app.put("/api/config", dependencies=[Depends(verify_write_access)])
     def update_config(new_config: AppConfig) -> dict[str, Any]:
         with runtime._lock:
-            server_changed = new_config.server != runtime.config.server
+            runner_status = runtime.runner.get_status_snapshot().status
+            if runner_status in (TaskStatus.RUNNING, TaskStatus.STOPPING):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Cannot update config while task runner is {runner_status.value}.",
+                )
+
+            old_config = runtime.config
+            old_matcher = runtime.matcher
+            server_changed = new_config.server != old_config.server
+            driver_changed = (
+                new_config.capture != old_config.capture or new_config.input != old_config.input
+            )
+
+            next_controller = runtime.controller
+            rebuilt_controller = False
+            if driver_changed and not runtime.mock_mode:
+                if new_config.capture.backend == "mock" or new_config.input.driver == "mock":
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            "Cannot switch a live Win32 runtime to mock mode; "
+                            "restart server with --mock."
+                        ),
+                    )
+                es = runtime.emergency_stop or GlobalEmergencyStop(
+                    vk_code=new_config.input.emergency_stop_vk
+                )
+                next_controller = _build_win32_controller(new_config, es, runtime.event_bus)
+                rebuilt_controller = True
+
+            # Build and validate replacement assets/graph before mutating any runtime state.
+            next_matcher = runtime.matcher
+            next_healer = runtime.healer
+            next_page_graph = runtime.page_graph
+            if server_changed or rebuilt_controller:
+                next_matcher, next_healer, next_page_graph = _prepare_server_assets(
+                    runtime, new_config, next_controller
+                )
+
+            # Atomic commit onto runtime.
+            next_controller.set_dry_run(new_config.safety.dry_run)
+            if runtime.emergency_stop is not None:
+                runtime.emergency_stop.vk_code = new_config.input.emergency_stop_vk
+            runtime.controller = next_controller
+            runtime.matcher = next_matcher
+            runtime.healer = next_healer
+            runtime.page_graph = next_page_graph
             runtime.config = new_config
             if server_changed:
-                _reload_server_assets(runtime, new_config)
+                old_matcher.clear_cache()
+
         return runtime.config.model_dump(mode="json")
 
     @app.post("/api/tasks/start", dependencies=[Depends(verify_write_access)])

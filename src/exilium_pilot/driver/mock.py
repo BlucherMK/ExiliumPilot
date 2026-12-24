@@ -138,6 +138,9 @@ class ScenarioMockController(Controller):
     def is_dry_run(self) -> bool:
         return self._dry_run
 
+    def set_dry_run(self, dry_run: bool) -> None:
+        self._dry_run = dry_run
+
     def capture(self) -> np.ndarray:
         self._emergency_stop.check_or_raise()
         state = self.scenario.states[self.current_state]
