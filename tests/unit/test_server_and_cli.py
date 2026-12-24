@@ -632,3 +632,54 @@ async def test_websocket_hub_serializes_concurrent_sends() -> None:
     )
     assert results == [True, True, True]
     assert max_active == 1
+
+
+def test_fastapi_serves_built_webui_without_hijacking_api(tmp_path: Path) -> None:
+    from exilium_pilot.server.app import create_app
+    from exilium_pilot.server.auth import ServerSecurityConfig
+
+    dist_dir = Path("web/dist")
+    assert (dist_dir / "index.html").is_file(), (
+        "Expected web/dist/index.html to exist; run `npm run build` in web/."
+    )
+
+    runtime, _, _, _ = _build_test_runtime(tmp_path)
+    app = create_app(
+        runtime,
+        security=ServerSecurityConfig(host="127.0.0.1"),
+        web_dist_dir=dist_dir,
+    )
+
+    with TestClient(app) as client:
+        root = client.get("/")
+        assert root.status_code == 200
+        assert "text/html" in root.headers["content-type"]
+        assert '<div id="root"></div>' in root.text
+        assert "ExiliumPilot" in root.text
+
+        spa_route = client.get("/tasks")
+        assert spa_route.status_code == 200
+        assert "text/html" in spa_route.headers["content-type"]
+
+        api_404 = client.get("/api/nonexistent")
+        assert api_404.status_code == 404
+        assert api_404.json() == {"detail": "Not Found"}
+
+        ws_404 = client.get("/ws/nonexistent")
+        assert ws_404.status_code == 404
+        assert ws_404.json() == {"detail": "Not Found"}
+
+        js_assets = sorted((dist_dir / "assets").glob("*.js"))
+        assert js_assets, "Expected built JS bundle under web/dist/assets/"
+        asset_resp = client.get(f"/assets/{js_assets[0].name}")
+        assert asset_resp.status_code == 200
+        assert "javascript" in asset_resp.headers["content-type"]
+
+        traversal = client.get("/%2e%2e/pyproject.toml")
+        assert traversal.status_code == 200
+        assert "[project]" not in traversal.text
+        assert '<div id="root"></div>' in traversal.text
+
+        status_resp = client.get("/api/status")
+        assert status_resp.status_code == 200
+        assert status_resp.json()["server"] == "cn"

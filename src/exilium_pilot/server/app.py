@@ -704,7 +704,7 @@ def create_app(
         if assets_dir.is_dir():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="static-assets")
 
-        @app.get("/{full_path:path}", include_in_schema=False)
+        @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
         def serve_spa(full_path: str) -> FileResponse | JSONResponse:
             if full_path.startswith(("api/", "ws/")) or full_path in ("api", "ws"):
                 return JSONResponse(status_code=404, content={"detail": "Not Found"})
