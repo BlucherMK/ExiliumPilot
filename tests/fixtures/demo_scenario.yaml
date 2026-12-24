@@ -1,0 +1,45 @@
+name: exilium_demo
+initial_state: lobby
+counters:
+  stamina: 120
+  runs: 0
+states:
+  lobby:
+    id: lobby
+    transitions:
+      - trigger: click
+        rect: { x: 1480, y: 170, w: 280, h: 100 }
+        next_state: supply_hub
+  supply_hub:
+    id: supply_hub
+    transitions:
+      - trigger: click
+        rect: { x: 240, y: 280, w: 300, h: 120 }
+        next_state: supply_combat_report
+      - trigger: press_key
+        vk_code: 27
+        next_state: lobby
+  supply_combat_report:
+    id: supply_combat_report
+    transitions:
+      - trigger: click
+        rect: { x: 1440, y: 860, w: 360, h: 110 }
+        next_state: battle_prep
+      - trigger: press_key
+        vk_code: 27
+        next_state: supply_hub
+  battle_prep:
+    id: battle_prep
+    transitions:
+      - trigger: click
+        rect: { x: 1480, y: 860, w: 320, h: 110 }
+        next_state: battle_settlement
+        counter_deltas:
+          runs: 1
+          stamina: -10
+  battle_settlement:
+    id: battle_settlement
+    transitions:
+      - trigger: click
+        rect: { x: 780, y: 880, w: 360, h: 90 }
+        next_state: supply_hub
