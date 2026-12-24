@@ -103,8 +103,8 @@ class WebSocketHub:
         now = time.monotonic()
         if not force and (now - self._last_frame_sent_at) < self.min_interval_sec:
             return False
-        image_b64 = await asyncio.to_thread(_render_and_encode_frame, frame, annotations, quality)
         self._last_frame_sent_at = now
+        image_b64 = await asyncio.to_thread(_render_and_encode_frame, frame, annotations, quality)
         await self.broadcast_json(
             {
                 "type": "frame",

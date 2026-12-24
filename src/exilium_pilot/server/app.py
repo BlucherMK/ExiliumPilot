@@ -205,16 +205,17 @@ def build_runtime(
 
     def _context_factory(stop_event: threading.Event) -> TaskContext:
         rt = runtime_holder[0]
-        return TaskContext(
-            controller=rt.controller,
-            matcher=rt.matcher,
-            ocr=rt.ocr,
-            page_graph=rt.page_graph,
-            healer=rt.healer,
-            safety=rt.config.safety,
-            event_bus=rt.event_bus,
-            stop_event=stop_event,
-        )
+        with rt._lock:
+            return TaskContext(
+                controller=rt.controller,
+                matcher=rt.matcher,
+                ocr=rt.ocr,
+                page_graph=rt.page_graph,
+                healer=rt.healer,
+                safety=rt.config.safety,
+                event_bus=rt.event_bus,
+                stop_event=stop_event,
+            )
 
     runner = TaskRunner(
         context_factory=_context_factory,
@@ -446,10 +447,14 @@ def create_app(
         try:
             yield
         finally:
-            runtime.runner.stop()
-            if runtime.emergency_stop is not None:
-                runtime.emergency_stop.stop()
-            runtime.controller.close()
+            try:
+                runtime.runner.stop()
+            finally:
+                try:
+                    if runtime.emergency_stop is not None:
+                        runtime.emergency_stop.stop()
+                finally:
+                    runtime.controller.close()
 
     app = FastAPI(title="ExiliumPilot", version="0.1.0", lifespan=lifespan)
     app.state.runtime = runtime
@@ -523,14 +528,13 @@ def create_app(
 
     @app.post("/api/tasks/start", dependencies=[Depends(verify_write_access)])
     def start_task(task_request: TaskRequest) -> dict[str, Any]:
-        try:
-            runtime.runner.start(task_request)
-        except RuntimeError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-        return {
-            "started": True,
-            "status": runtime.runner.get_status_snapshot().model_dump(mode="json"),
-        }
+        with runtime._lock:
+            try:
+                runtime.runner.start(task_request)
+            except RuntimeError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+            snapshot = runtime.runner.get_status_snapshot().model_dump(mode="json")
+        return {"started": True, "status": snapshot}
 
     @app.post("/api/tasks/stop", dependencies=[Depends(verify_write_access)])
     def stop_task() -> dict[str, Any]:
@@ -542,14 +546,13 @@ def create_app(
 
     @app.post("/api/tasks/resume", dependencies=[Depends(verify_write_access)])
     def resume_task() -> dict[str, Any]:
-        try:
-            runtime.runner.resume()
-        except RuntimeError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-        return {
-            "resumed": True,
-            "status": runtime.runner.get_status_snapshot().model_dump(mode="json"),
-        }
+        with runtime._lock:
+            try:
+                runtime.runner.resume()
+            except RuntimeError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+            snapshot = runtime.runner.get_status_snapshot().model_dump(mode="json")
+        return {"resumed": True, "status": snapshot}
 
     @app.post("/api/vision/capture", dependencies=[Depends(verify_read_access)])
     def capture_vision() -> dict[str, Any]:
