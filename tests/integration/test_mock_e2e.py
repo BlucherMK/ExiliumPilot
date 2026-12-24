@@ -199,7 +199,7 @@ def _render_world_frame(state: str) -> np.ndarray:
 
 def _build_e2e_runtime(
     tmp_path: Path,
-) -> tuple[EngineRuntime, _E2EWorld, ScenarioMockController]:
+) -> tuple[EngineRuntime, _E2EWorld, ScenarioMockController, list[str]]:
     refitting_ui = RefittingUiConfig(max_scrolls=2)
     supply_ui = SupplyUiConfig()
     assets_root = _prepare_cn_asset_pack(tmp_path, refitting_ui, supply_ui)
@@ -335,7 +335,14 @@ def _build_e2e_runtime(
                 world.source_jump_used = True
                 self.current_state = "supply_breakthrough"
 
-    event_bus = EventBus()
+    recorded_categories: list[str] = []
+
+    class _RecordingEventBus(EventBus):
+        def publish(self, event: Any) -> None:
+            recorded_categories.append(event.category)
+            super().publish(event)
+
+    event_bus = _RecordingEventBus()
     emergency_stop = GlobalEmergencyStop()
     controller = _InteractiveMockController(
         scenario,
@@ -515,12 +522,12 @@ def _build_e2e_runtime(
         mock_mode=True,
         emergency_stop=emergency_stop,
     )
-    return runtime, world, controller
+    return runtime, world, controller, recorded_categories
 
 
 def test_e2e_doll_progression_closed_loop_through_fastapi_and_ws(tmp_path: Path) -> None:
     """Exercise full FastAPI + WS + TaskRunner + DollProgressionPlanner + SupplyStageTask loop."""
-    runtime, world, controller = _build_e2e_runtime(tmp_path)
+    runtime, world, controller, recorded_categories = _build_e2e_runtime(tmp_path)
     app = create_app(runtime, web_dist_dir=tmp_path / "no_dist")
 
     ws_messages: list[dict[str, Any]] = []
@@ -543,18 +550,27 @@ def test_e2e_doll_progression_closed_loop_through_fastapi_and_ws(tmp_path: Path)
         assert start_resp.status_code == 200
         assert start_resp.json()["started"] is True
 
-        for _ in range(2000):
+        # Wait deterministically via TaskRunner instead of relying on WS queue retention
+        # (a fast zero-sleep burst of >200 vision events can evict earlier WS messages).
+        result = runtime.runner.wait_until_idle(timeout=15.0)
+        assert result is not None
+
+        # Verify /ws/stream actively delivered at least one live event packet.
+        for _ in range(25):
             msg = ws.receive_json()
             ws_messages.append(msg)
-            if msg["type"] == "event" and msg["data"]["category"] == "runner.finished":
+            if msg["type"] == "event":
                 break
-        else:
-            raise AssertionError("Did not receive runner.finished event over WebSocket.")
+        assert any(m["type"] == "event" for m in ws_messages), "No live event received over WS."
 
         status_resp = client.get("/api/status")
         assert status_resp.status_code == 200
         task_snap = status_resp.json()["task"]
         assert task_snap["status"] == TaskStatus.IDLE.value
+
+        events_resp = client.get("/api/events?limit=500")
+        assert events_resp.status_code == 200
+        history_events = events_resp.json()
 
     last_result = task_snap["last_result"]
     assert last_result is not None
@@ -581,7 +597,9 @@ def test_e2e_doll_progression_closed_loop_through_fastapi_and_ws(tmp_path: Path)
     assert world.gold_owned >= runtime.config.safety.min_gold_reserve
     assert controller.current_state == "refitting_room"
 
-    event_categories = [m["data"]["category"] for m in ws_messages if m["type"] == "event"]
+    # Verify GET /api/events returns recent events, and full lifecycle categories were emitted
+    # without flaking when >500 high-frequency vision.annotation events overflow ring buffers.
+    assert any(ev["category"] == "runner.finished" for ev in history_events)
     for expected in (
         "runner.started",
         "planner.dispatch_supply",
@@ -590,7 +608,7 @@ def test_e2e_doll_progression_closed_loop_through_fastapi_and_ws(tmp_path: Path)
         "planner.goal_stopped",
         "runner.finished",
     ):
-        assert expected in event_categories, f"Missing WS event category: {expected}"
+        assert expected in recorded_categories, f"Missing lifecycle event category: {expected}"
 
 
 def test_e2e_webui_static_bundle_and_vision_studio_roundtrip(tmp_path: Path) -> None:
@@ -614,7 +632,7 @@ def test_e2e_webui_static_bundle_and_vision_studio_roundtrip(tmp_path: Path) -> 
         encoding="utf-8",
     )
     (fallback_dist / "assets" / "bundle.js").write_text("console.log('ok');", encoding="utf-8")
-    real_dist = Path("web/dist")
+    real_dist = Path(__file__).resolve().parents[2] / "web" / "dist"
     dist_to_mount = real_dist if (real_dist / "index.html").is_file() else fallback_dist
 
     app = create_app(runtime, web_dist_dir=dist_to_mount)

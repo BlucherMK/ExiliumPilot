@@ -16,6 +16,7 @@ web/dist/
 
 # Runtime artifacts & local state
 data/snapshots/
+snapshots/
 data/*.yaml
 data/*.json
 *.log

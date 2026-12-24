@@ -142,7 +142,7 @@ def build_runtime(
     *,
     config: AppConfig | None = None,
     assets_root: Path = Path("assets"),
-    snapshot_dir: Path = Path("snapshots"),
+    snapshot_dir: Path = Path("data/snapshots"),
     mock_mode: bool = False,
     scenario_path: Path | None = None,
     scenario: MockScenario | None = None,

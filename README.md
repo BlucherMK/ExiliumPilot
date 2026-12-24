@@ -59,8 +59,8 @@ flowchart TD
    - `allow_auto_farm` / `max_farm_cycles_per_goal` / `stamina_floor` / `dry_run`。
 3. **全局急停与异常熔断**：
    - 支持物理热键 `F10`（`VK_F10`）及 WebUI 顶部急停按钮随时中断执行。
-   - 危险关键词（`坍塌晶条`、`购买晶条`、`基原信息核`）在每次导航、任务与弹窗恢复帧前强制扫描，命中即抛 `HardGuardrailError` 并保存诊断快照。
-   - 无法识别的界面或连续导航环路自动暂停为 `PAUSED_NEEDS_INTERVENTION` 并落盘脱敏快照，绝不盲点。
+   - 危险关键词（`坍塌晶条`、`购买晶条`、`基原信息核`）在每次导航、任务与弹窗恢复帧前强制扫描，命中即发布 `ERROR` 级别 `healer.guardrail` 事件并抛出 `HardGuardrailError` 熔断中止。
+   - 无法识别的界面或连续导航环路自动暂停为 `PAUSED_NEEDS_INTERVENTION`；当 `DeterministicHealer` 遇到未恢复异常或连续失败达到阈值暂停时，会自动将脱敏诊断快照落盘至 `data/snapshots/`，绝不盲点。
 
 详情请参阅 [DISCLAIMER.md](./DISCLAIMER.md)。
 
@@ -115,7 +115,7 @@ uv run exilium replay tests/fixtures/demo_scenario.yaml
    ```
 3. **打开 Vision Studio（视觉工坊）**：
    - 在浏览器进入 `http://127.0.0.1:8765` → **Vision Studio**。
-   - 依次切换到目标游戏画面（主界面、整备室、升级/突破预览、补给关卡、通用弹窗关闭按钮），点击 **Capture** 抓取 `1920x1080` 画面。
+   - 依次切换到目标游戏画面（主界面、整备室、升级/突破预览、补给关卡、通用弹窗关闭按钮），点击 **Capture Live Frame** 抓取 `1920x1080` 画面。
    - 在画面上框选目标按钮/角标区域，填入模板相对路径（如 `lobby/btn_campaign`、`refitting/badge_room`、`supply/btn_sweep`）并保存，PNG 将写入 `assets/cn/templates/`，同时返回可粘贴进 `assets/cn/pages/*.yaml` 的锚点 YAML。
 4. **必须采集的常用模板参考**：
    - `assets/cn/pages/` 与 `popups/` 引用：`lobby/btn_campaign.png`、`refitting/badge_room.png`、`battle/btn_auto.png`、`common/btn_close_x.png`
@@ -166,7 +166,7 @@ goals:
   ```powershell
   uv run exilium serve --host 0.0.0.0 --port 8765 --lan-readonly
   ```
-  允许局域网设备查看状态与实时画面，但所有写操作端点（启动/停止任务、修改配置、保存模板）都会返回 `403 Forbidden`。
+  允许局域网设备查看状态与实时画面，但所有写操作端点（启动/停止/恢复任务、修改配置、保存模板）及非 `ping` WebSocket 控制帧都会被拒绝（HTTP 返回 `403 Forbidden`，WS 返回 `403` 错误帧）。
 
 ## V2 路线图（Roadmap）
 

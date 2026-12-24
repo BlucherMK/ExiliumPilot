@@ -36,7 +36,7 @@ uv run exilium verify-assets --server cn
 ## 3. 使用 Vision Studio 采集 1920x1080 模板（避免提交版权截图）
 
 1. 将客户端调整为 `16:9` 窗口化模式，启动 `uv run exilium serve`。
-2. 打开 WebUI → **Vision Studio**，点击 **Capture** 抓取 `1920x1080` 画面。
+2. 打开 WebUI → **Vision Studio**，点击 **Capture Live Frame** 抓取 `1920x1080` 画面。
 3. 仅框选最小必要的 UI 按钮/角标区域（避免包含角色立绘、剧情背景或完整界面）。
 4. 输入目标相对路径（如 `refitting/badge_room`）并保存，将返回的 YAML 锚点片段合并到对应的 `assets/<server>/pages/*.yaml` 中。
 5. 运行 `uv run exilium verify-assets --server <server> --strict` 验证路径引用与文件完整性。
