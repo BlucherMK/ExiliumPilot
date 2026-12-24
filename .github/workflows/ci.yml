@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/*"
+  pull_request:
+
+jobs:
+  python-ci:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Ruff lint
+        run: uv run ruff check src tests
+
+      - name: Ruff format check
+        run: uv run ruff format --check src tests
+
+      - name: Mypy typecheck
+        run: uv run mypy src
+
+      - name: Run pytest
+        run: uv run pytest -v
+
+      - name: Verify CN asset pack
+        run: uv run exilium verify-assets --server cn
+
+      - name: Replay demo scenario
+        run: uv run exilium replay tests/fixtures/demo_scenario.yaml
+
+  webui-ci:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck WebUI
+        run: npm run typecheck
+
+      - name: Build WebUI
+        run: npm run build
