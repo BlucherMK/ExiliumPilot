@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
+import tempfile
 import threading
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -32,6 +35,8 @@ from exilium_pilot.driver.win32 import (
     PostMessageInput,
     PrintWindowCapture,
     Win32Controller,
+    enable_per_monitor_dpi_awareness,
+    get_dpi_aware_state,
 )
 from exilium_pilot.models.common import ExiliumError, Rect, TaskStatus
 from exilium_pilot.models.config import AppConfig
@@ -56,6 +61,19 @@ from exilium_pilot.vision.ocr import LocalOcrEngine
 
 _VALID_TEMPLATE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _DATA_URL_PREFIX_RE = re.compile(r"^data:image/[A-Za-z0-9.+-]+;base64,", re.IGNORECASE)
+_WINDOWS_RESERVED_STEMS = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+_MAX_IMAGE_B64_CHARS = 28_000_000
+_MAX_IMAGE_BYTES = 20 * 1024 * 1024
+_WINDOW_INFO_CACHE_TTL_SEC = 1.5
 
 
 class TemplateSaveRequest(BaseModel):
@@ -84,6 +102,9 @@ class EngineRuntime:
     mock_mode: bool = False
     emergency_stop: GlobalEmergencyStop | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    _cached_window_info: tuple[float, WindowInfo] | None = field(
+        default=None, init=False, repr=False
+    )
 
     @property
     def templates_dir(self) -> Path:
@@ -96,11 +117,18 @@ def _build_win32_controller(
     emergency_stop: GlobalEmergencyStop,
     event_bus: EventBus,
 ) -> Win32Controller:
+    dpi_aware = enable_per_monitor_dpi_awareness()
     capture: CaptureBackend
     if config.capture.backend == "bitblt":
-        capture = BitBltCapture(title_pattern=config.capture.window_title_pattern)
+        capture = BitBltCapture(
+            title_pattern=config.capture.window_title_pattern,
+            dpi_aware=dpi_aware,
+        )
     else:
-        capture = PrintWindowCapture(title_pattern=config.capture.window_title_pattern)
+        capture = PrintWindowCapture(
+            title_pattern=config.capture.window_title_pattern,
+            dpi_aware=dpi_aware,
+        )
 
     try:
         win_info = capture.get_window_info()
@@ -241,6 +269,31 @@ def build_runtime(
 
 
 def _safe_window_info(runtime: EngineRuntime) -> WindowInfo:
+    if not runtime.mock_mode:
+        now = time.monotonic()
+        with runtime._lock:
+            cached = runtime._cached_window_info
+            controller = runtime.controller
+            backend_name = runtime.config.capture.backend
+        if cached is not None and (now - cached[0]) < _WINDOW_INFO_CACHE_TTL_SEC:
+            return cached[1]
+        try:
+            info = controller.get_window_info()
+        except (ExiliumError, RuntimeError, OSError) as exc:
+            info = WindowInfo(
+                hwnd=0,
+                title=f"Unavailable: {exc}",
+                client_width=0,
+                client_height=0,
+                dpi_aware=get_dpi_aware_state(),
+                elevated_mismatch=False,
+                backend=backend_name,
+            )
+        with runtime._lock:
+            if runtime.controller is controller:
+                runtime._cached_window_info = (now, info)
+        return info
+
     try:
         return runtime.controller.get_window_info()
     except (ExiliumError, RuntimeError, OSError) as exc:
@@ -249,20 +302,28 @@ def _safe_window_info(runtime: EngineRuntime) -> WindowInfo:
             title=f"Unavailable: {exc}",
             client_width=0,
             client_height=0,
-            dpi_aware=True,
+            dpi_aware=get_dpi_aware_state(),
             elevated_mismatch=False,
             backend=runtime.config.capture.backend,
         )
 
 
 def _capture_canonical_frame(runtime: EngineRuntime) -> np.ndarray:
-    snap = runtime.runner.get_status_snapshot()
-    if snap.status in (TaskStatus.RUNNING, TaskStatus.STOPPING):
-        latest_frame, _, _ = runtime.runner.get_latest_frame()
-        if latest_frame is not None:
-            return latest_frame
+    with runtime._lock:
+        snap = runtime.runner.get_status_snapshot()
+        if snap.status in (TaskStatus.RUNNING, TaskStatus.STOPPING):
+            latest_frame, _, _ = runtime.runner.get_latest_frame()
+            if latest_frame is not None:
+                return latest_frame
+        elif (
+            snap.status == TaskStatus.IDLE
+            and runtime.emergency_stop is not None
+            and runtime.emergency_stop.is_triggered
+        ):
+            runtime.emergency_stop.reset()
+        controller = runtime.controller
     try:
-        return runtime.controller.capture()
+        return controller.capture()
     except (ExiliumError, RuntimeError, OSError) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -310,6 +371,11 @@ def _validate_and_resolve_template_path(templates_dir: Path, raw_name: str) -> t
                 "with optional '.png' suffix."
             ),
         )
+    if any(seg.upper() in _WINDOWS_RESERVED_STEMS for seg in segments):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Template name cannot use a reserved Windows device name.",
+        )
 
     rel_posix = "/".join(segments) + ".png"
     templates_root = templates_dir.resolve()
@@ -337,7 +403,17 @@ def _validate_and_resolve_template_path(templates_dir: Path, raw_name: str) -> t
 
 
 def _decode_b64_canonical_frame(image_b64: str) -> np.ndarray:
+    if len(image_b64) > _MAX_IMAGE_B64_CHARS + 128:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image payload exceeds maximum allowed size.",
+        )
     cleaned = _DATA_URL_PREFIX_RE.sub("", image_b64.strip())
+    if len(cleaned) > _MAX_IMAGE_B64_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image payload exceeds maximum allowed size.",
+        )
     try:
         raw_bytes = base64.b64decode(cleaned, validate=True)
     except ValueError as exc:
@@ -345,6 +421,11 @@ def _decode_b64_canonical_frame(image_b64: str) -> np.ndarray:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid base64 image payload.",
         ) from exc
+    if len(raw_bytes) > _MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Decoded image exceeds maximum allowed size (20 MB).",
+        )
 
     buf = np.frombuffer(raw_bytes, dtype=np.uint8)
     decoded = cv2.imdecode(buf, cv2.IMREAD_COLOR)
@@ -521,6 +602,8 @@ def create_app(
             runtime.healer = next_healer
             runtime.page_graph = next_page_graph
             runtime.config = new_config
+            if rebuilt_controller:
+                runtime._cached_window_info = None
             if server_changed:
                 old_matcher.clear_cache()
 
@@ -571,7 +654,8 @@ def create_app(
 
     @app.post("/api/vision/templates", dependencies=[Depends(verify_write_access)])
     def save_vision_template(req: TemplateSaveRequest) -> dict[str, Any]:
-        templates_dir = runtime.templates_dir
+        with runtime._lock:
+            templates_dir = runtime.templates_dir
         rel_posix, target = _validate_and_resolve_template_path(templates_dir, req.name)
 
         roi = req.roi
@@ -605,8 +689,26 @@ def create_app(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Template target escapes templates directory.",
             )
-        final_target.write_bytes(encoded.tobytes())
-        runtime.matcher.clear_cache()
+        tmp_path: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=final_target.parent,
+                prefix=".tmp_",
+                suffix=".png",
+                delete=False,
+            ) as tmp_file:
+                tmp_path = tmp_file.name
+                tmp_file.write(encoded.tobytes())
+            os.replace(tmp_path, final_target)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+        with runtime._lock:
+            runtime.matcher.clear_cache()
 
         stem = rel_posix.removesuffix(".png").replace("/", "_")
         snippet_data = {
@@ -679,7 +781,7 @@ def create_app(
             )
         if not file_target.is_file():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Snapshot not found.")
-        return FileResponse(file_target)
+        return FileResponse(file_target, headers={"X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/events", dependencies=[Depends(verify_read_access)])
     def get_events(limit: int = Query(default=100, ge=1, le=500)) -> list[dict[str, Any]]:

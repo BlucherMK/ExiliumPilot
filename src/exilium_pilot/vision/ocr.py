@@ -31,6 +31,7 @@ _CN_UNIT_MULTIPLIERS = {"万": 10_000, "亿": 100_000_000}
 
 _RAPID_OCR_INSTANCE: Any | None = None
 _RAPID_OCR_LOCK = threading.Lock()
+_RAPID_OCR_INFER_LOCK = threading.Lock()
 
 
 def _get_rapid_ocr() -> Any:
@@ -46,7 +47,8 @@ def _get_rapid_ocr() -> Any:
 
 def _default_rapid_ocr_backend(image: np.ndarray) -> list[OcrBox]:
     engine = _get_rapid_ocr()
-    result, _ = engine(image)
+    with _RAPID_OCR_INFER_LOCK:
+        result, _ = engine(image)
     if not result:
         return []
 

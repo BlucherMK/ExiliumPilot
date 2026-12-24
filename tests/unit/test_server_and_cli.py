@@ -421,6 +421,10 @@ def test_vision_template_save_blocks_path_traversal(tmp_path: Path) -> None:
             "",
             "has space/btn",
             "foo.jpg",
+            "CON",
+            "buttons/nul",
+            "com1",
+            "LPT9.png",
         ):
             resp = client.post(
                 "/api/vision/templates",
@@ -480,12 +484,24 @@ def test_vision_template_save_blocks_path_traversal(tmp_path: Path) -> None:
         assert parsed_anchor.template.roi == roi
         assert parsed_anchor.template.threshold == pytest.approx(0.86)
 
+        oversized_resp = client.post(
+            "/api/vision/templates",
+            json={
+                "name": "buttons/too_big",
+                "roi": roi.model_dump(),
+                "image_b64": "A" * 28_000_200,
+            },
+        )
+        assert oversized_resp.status_code == 400
+
         # Snapshot listing & traversal protection.
         snaps = client.get("/api/snapshots")
         assert snaps.status_code == 200
         assert snaps.json()[0]["id"] == "snap_001"
         assert snaps.json()[0]["state"] == {"page_id": "lobby"}
-        assert client.get("/api/snapshots/snap_001/state.json").status_code == 200
+        snap_file = client.get("/api/snapshots/snap_001/state.json")
+        assert snap_file.status_code == 200
+        assert snap_file.headers.get("x-content-type-options") == "nosniff"
         assert client.get("/api/snapshots/snap_001/C:evil").status_code == 400
         assert client.get("/api/snapshots/%2e%2e/secret.txt").status_code == 400
 
@@ -638,10 +654,18 @@ def test_fastapi_serves_built_webui_without_hijacking_api(tmp_path: Path) -> Non
     from exilium_pilot.server.app import create_app
     from exilium_pilot.server.auth import ServerSecurityConfig
 
-    dist_dir = Path("web/dist")
-    assert (dist_dir / "index.html").is_file(), (
-        "Expected web/dist/index.html to exist; run `npm run build` in web/."
-    )
+    real_dist = Path(__file__).resolve().parents[2] / "web" / "dist"
+    if (real_dist / "index.html").is_file():
+        dist_dir = real_dist
+    else:
+        dist_dir = tmp_path / "dist"
+        (dist_dir / "assets").mkdir(parents=True, exist_ok=True)
+        (dist_dir / "index.html").write_text(
+            "<!doctype html><html><head><title>ExiliumPilot</title></head>"
+            '<body><div id="root"></div></body></html>',
+            encoding="utf-8",
+        )
+        (dist_dir / "assets" / "bundle.js").write_text("console.log('ok');", encoding="utf-8")
 
     runtime, _, _, _ = _build_test_runtime(tmp_path)
     app = create_app(
@@ -670,7 +694,7 @@ def test_fastapi_serves_built_webui_without_hijacking_api(tmp_path: Path) -> Non
         assert ws_404.json() == {"detail": "Not Found"}
 
         js_assets = sorted((dist_dir / "assets").glob("*.js"))
-        assert js_assets, "Expected built JS bundle under web/dist/assets/"
+        assert js_assets, "Expected built JS bundle under dist/assets/"
         asset_resp = client.get(f"/assets/{js_assets[0].name}")
         assert asset_resp.status_code == 200
         assert "javascript" in asset_resp.headers["content-type"]
@@ -683,3 +707,51 @@ def test_fastapi_serves_built_webui_without_hijacking_api(tmp_path: Path) -> Non
         status_resp = client.get("/api/status")
         assert status_resp.status_code == 200
         assert status_resp.json()["server"] == "cn"
+
+
+def test_stop_and_idle_emergency_stop_do_not_block_vision_capture(tmp_path: Path) -> None:
+    from exilium_pilot.server.app import create_app
+    from exilium_pilot.server.auth import ServerSecurityConfig
+
+    gate = threading.Event()
+    stop = GlobalEmergencyStop(key_state_fn=lambda _vk: 0)
+    runtime, _, _, _ = _build_test_runtime(tmp_path, task_gate=gate, emergency_stop=stop)
+    app = create_app(
+        runtime,
+        security=ServerSecurityConfig(host="127.0.0.1"),
+        web_dist_dir=tmp_path / "no_dist",
+    )
+
+    with TestClient(app) as client:
+        start_resp = client.post(
+            "/api/tasks/start",
+            json={"kind": "supply", "resource_type": "combat_report", "target_runs": 1},
+        )
+        assert start_resp.status_code == 200
+
+        stop_resp = client.post("/api/tasks/stop")
+        assert stop_resp.status_code == 200
+        assert stop.is_triggered is False
+
+        cap_after_stop = client.post("/api/vision/capture")
+        assert cap_after_stop.status_code == 200
+
+        # Simulate physical F10 pressed while idle; Vision Studio capture still succeeds.
+        stop.trigger()
+        assert stop.is_triggered is True
+        cap_after_idle_latch = client.post("/api/vision/capture")
+        assert cap_after_idle_latch.status_code == 200
+        assert stop.is_triggered is False
+
+
+def test_server_security_config_rejects_unauthenticated_lan_write() -> None:
+    from pydantic import ValidationError
+
+    from exilium_pilot.server.auth import ServerSecurityConfig
+
+    with pytest.raises(ValidationError, match="api_token"):
+        ServerSecurityConfig(host="0.0.0.0")
+    with pytest.raises(ValidationError, match="api_token"):
+        ServerSecurityConfig(host="192.168.1.50", api_token="   ", lan_readonly=False)
+    assert ServerSecurityConfig(host="0.0.0.0", lan_readonly=True).lan_readonly is True
+    assert ServerSecurityConfig(host="0.0.0.0", api_token="tok123").auth_required is True

@@ -682,7 +682,9 @@ def test_supply_stage_source_jump_entry_skips_supply_hub_nav(tmp_path: Path) -> 
             max_steps: int = 12,
             max_retries_per_step: int = 3,
             task_name: str = "navigation",
+            stop_event: threading.Event | None = None,
         ) -> bool:
+            del stop_event
             raise AssertionError(f"navigate_to({target_page_id!r}) must not be called")
 
     page_graph = _ForbidNavGraph(
@@ -911,13 +913,13 @@ def test_task_runner_lifecycle_and_emergency_stop(tmp_path: Path) -> None:
     assert anns == []
     assert page_id == "supply_combat_report"
 
-    # 2. stop() latches emergency stop and transitions cleanly to IDLE.
+    # 2. stop() interrupts via emergency stop, transitions to IDLE, and resets latch.
     runner.stop(wait_timeout_sec=2.0)
     snap_after_stop = runner.get_status_snapshot()
     assert snap_after_stop.status == TaskStatus.IDLE
     assert snap_after_stop.last_result is not None
     assert snap_after_stop.last_result.outcome == TaskOutcome.EMERGENCY_STOP
-    assert emergency_stop.is_triggered is True
+    assert emergency_stop.is_triggered is False
 
     # 3. Second start pauses for intervention (HEALER_PAUSED -> PAUSED_NEEDS_INTERVENTION).
     runner.start(req)

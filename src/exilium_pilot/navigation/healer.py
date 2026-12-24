@@ -82,7 +82,24 @@ def evaluate_anchor_group(
         weights.append(anchor.weight)
         if anchor.kind == "template":
             assert anchor.template is not None
-            res = matcher.match(frame, anchor.template)
+            try:
+                res = matcher.match(frame, anchor.template)
+            except FileNotFoundError:
+                ann = DebugAnnotation(
+                    kind="template",
+                    label=anchor.template.name,
+                    roi=anchor.template.roi,
+                    box=None,
+                    score=0.0,
+                    text="missing_template",
+                    matched=False,
+                )
+                annotations.append(ann)
+                matched_flags.append(False)
+                scores.append(0.0)
+                if group.mode == "all_of":
+                    return (False, 0.0, annotations)
+                continue
             ann = DebugAnnotation(
                 kind="template",
                 label=anchor.template.name,
@@ -157,7 +174,21 @@ def execute_transition_action(
 
     if action.kind == "click_template":
         assert action.template is not None
-        res = matcher.match(frame, action.template)
+        try:
+            res = matcher.match(frame, action.template)
+        except FileNotFoundError:
+            return (
+                False,
+                DebugAnnotation(
+                    kind="template",
+                    label=action.template.name,
+                    roi=action.template.roi,
+                    box=None,
+                    score=0.0,
+                    text="missing_template",
+                    matched=False,
+                ),
+            )
         if not res.matched or res.box is None:
             return (
                 False,
@@ -301,7 +332,11 @@ class DeterministicHealer:
             return RecoveryAction.HARD_GUARDRAIL_ABORT
 
         all_annotations = list(annotations)
-        for popup in self._popups:
+        ordered_popups = [
+            *(p for p in self._popups if not p.safe),
+            *(p for p in self._popups if p.safe),
+        ]
+        for popup in ordered_popups:
             matched, _, popup_anns = evaluate_anchor_group(
                 frame, popup.detect, self._matcher, self._ocr
             )
@@ -412,7 +447,7 @@ class DeterministicHealer:
             "extra_state": _sanitize_value(extra_state) if extra_state is not None else {},
         }
         (snap_dir / "state.json").write_text(
-            json.dumps(state, ensure_ascii=False, indent=2),
+            json.dumps(state, ensure_ascii=False, indent=2, default=str),
             encoding="utf-8",
         )
         return snap_dir

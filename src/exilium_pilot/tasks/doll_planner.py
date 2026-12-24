@@ -51,6 +51,7 @@ class ResourceDeficit(BaseModel):
     gold_needed: int = 0
     gold_owned: int = 0
     gold_unreadable: bool = False
+    materials_unreadable: bool = False
     combat_report_short: bool = False
     breakthrough_mat_short: bool = False
 
@@ -84,6 +85,7 @@ class RefittingUiConfig(BaseModel):
     )
     open_level_up_point: Point = Field(default_factory=lambda: Point(x=1620, y=800))
     preview_max_level_point: Point = Field(default_factory=lambda: Point(x=1660, y=420))
+    step_level_up_point: Point | None = None
     confirm_level_up_button: TemplateSpec = Field(
         default_factory=lambda: TemplateSpec(
             name="refitting_confirm_level_up",
@@ -146,6 +148,20 @@ class DollProgressionPlanner(BaseTask):
             "total_farm_cycles": sum(r.farm_cycles for r in reports),
         }
 
+    def _push_progress(
+        self,
+        ctx: TaskContext,
+        reports: list[DollGoalReport],
+        active_doll: str | None,
+    ) -> None:
+        ctx.update_progress(
+            {
+                "goals": [r.model_dump() for r in reports],
+                "active_doll": active_doll,
+                "total_farm_cycles": sum(r.farm_cycles for r in reports),
+            }
+        )
+
     def _locate_button(
         self,
         frame: np.ndarray,
@@ -167,22 +183,26 @@ class DollProgressionPlanner(BaseTask):
                 return hit.box.center
         return None
 
-    def _is_material_short(self, frame: np.ndarray, ctx: TaskContext, roi: Rect) -> bool:
+    def _is_material_short(
+        self, frame: np.ndarray, ctx: TaskContext, roi: Rect
+    ) -> Literal["sufficient", "short", "unreadable"]:
         boxes = ctx.ocr.read_boxes(frame, roi=roi).boxes
-        if not boxes:
-            return False
+        if not boxes or not any(box.text.strip() for box in boxes):
+            return "unreadable"
         for box in boxes:
             if _SHORT_KEYWORD in box.text:
-                return True
+                return "short"
         for box in boxes:
             ratio = parse_ratio_text(box.text)
             if ratio is not None:
-                return ratio[0] < ratio[1]
+                return "short" if ratio[0] < ratio[1] else "sufficient"
         joined = " ".join(box.text for box in boxes)
         if _SHORT_KEYWORD in joined:
-            return True
+            return "short"
         ratio = parse_ratio_text(joined)
-        return ratio[0] < ratio[1] if ratio is not None else False
+        if ratio is not None:
+            return "short" if ratio[0] < ratio[1] else "sufficient"
+        return "sufficient"
 
     def _read_deficit(
         self,
@@ -197,19 +217,21 @@ class DollProgressionPlanner(BaseTask):
         gold_owned = raw_gold_owned if raw_gold_owned is not None else 0
         gold_needed = raw_gold_needed if raw_gold_needed is not None else 0
         if mode == "breakthrough":
-            bt_short = self._is_material_short(frame, ctx, self._ui.breakthrough_mat_ratio_roi)
+            bt_status = self._is_material_short(frame, ctx, self._ui.breakthrough_mat_ratio_roi)
             return ResourceDeficit(
                 gold_needed=gold_needed,
                 gold_owned=gold_owned,
                 gold_unreadable=gold_unreadable,
-                breakthrough_mat_short=bt_short,
+                materials_unreadable=bt_status == "unreadable",
+                breakthrough_mat_short=bt_status == "short",
             )
-        report_short = self._is_material_short(frame, ctx, self._ui.combat_report_ratio_roi)
+        report_status = self._is_material_short(frame, ctx, self._ui.combat_report_ratio_roi)
         return ResourceDeficit(
             gold_needed=gold_needed,
             gold_owned=gold_owned,
             gold_unreadable=gold_unreadable,
-            combat_report_short=report_short,
+            materials_unreadable=report_status == "unreadable",
+            combat_report_short=report_status == "short",
         )
 
     def _locate_doll(self, ctx: TaskContext, doll_name: str) -> bool:
@@ -258,6 +280,9 @@ class DollProgressionPlanner(BaseTask):
             ctx.controller.click(jump_pt)
             ctx.sleep_fn(self._ui_settle_sec)
             return "source_jump"
+        ctx.check_cancelled()
+        ctx.controller.press_key(0x1B)
+        ctx.sleep_fn(self._ui_settle_sec)
         return "supply_hub"
 
     def _dispatch_supply(
@@ -280,6 +305,7 @@ class DollProgressionPlanner(BaseTask):
         )
         sub_result = supply_task.run(ctx)
         report.farm_cycles += 1
+        self._push_progress(ctx, reports, report.doll_name)
 
         if sub_result.outcome in _GLOBAL_BLOCKER_OUTCOMES:
             ctx.emit(
@@ -309,11 +335,13 @@ class DollProgressionPlanner(BaseTask):
         self,
         ctx: TaskContext,
         report: DollGoalReport,
+        reports: list[DollGoalReport],
         status: DollGoalStatus,
         reason: str,
     ) -> None:
         report.status = status
         report.reason = reason
+        self._push_progress(ctx, reports, report.doll_name)
         ctx.emit(
             "INFO" if status == DollGoalStatus.SKIPPED else "WARNING",
             "planner.goal_stopped",
@@ -333,7 +361,9 @@ class DollProgressionPlanner(BaseTask):
     ) -> TaskResult | None:
         for _ in range(self._max_iterations_per_goal):
             ctx.check_cancelled()
-            if not ctx.page_graph.navigate_to("refitting_room", task_name=self.name):
+            if not ctx.page_graph.navigate_to(
+                "refitting_room", task_name=self.name, stop_event=ctx.stop_event
+            ):
                 return TaskResult(
                     outcome=TaskOutcome.HEALER_PAUSED,
                     summary="Navigation to refitting_room paused by healer.",
@@ -341,7 +371,7 @@ class DollProgressionPlanner(BaseTask):
                 )
 
             if not self._locate_doll(ctx, goal.doll_name):
-                self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "DOLL_NOT_FOUND")
+                self._block_goal(ctx, report, reports, DollGoalStatus.BLOCKED, "DOLL_NOT_FOUND")
                 return None
 
             ctx.check_cancelled()
@@ -351,7 +381,7 @@ class DollProgressionPlanner(BaseTask):
 
             level_ratio = ctx.ocr.read_ratio(status_frame, self._ui.level_ratio_roi)
             if level_ratio is None:
-                self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "LEVEL_UNREADABLE")
+                self._block_goal(ctx, report, reports, DollGoalStatus.BLOCKED, "LEVEL_UNREADABLE")
                 return None
 
             cap_boxes = ctx.ocr.read_boxes(status_frame, roi=self._ui.commander_cap_roi).boxes
@@ -364,9 +394,11 @@ class DollProgressionPlanner(BaseTask):
             )
             report.current_level = status.current_level
             report.level_cap = status.level_cap
+            self._push_progress(ctx, reports, goal.doll_name)
 
             if status.current_level >= goal.target_level:
                 report.status = DollGoalStatus.DONE
+                self._push_progress(ctx, reports, goal.doll_name)
                 ctx.emit(
                     "INFO",
                     "planner.goal_done",
@@ -380,16 +412,22 @@ class DollProgressionPlanner(BaseTask):
                 return None
 
             if status.current_level > status.level_cap:
-                self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "INVALID_LEVEL_RATIO")
+                self._block_goal(
+                    ctx, report, reports, DollGoalStatus.BLOCKED, "INVALID_LEVEL_RATIO"
+                )
                 return None
 
             mode: Literal["level_up", "breakthrough"]
             if status.current_level == status.level_cap:
                 if not goal.allow_breakthrough:
-                    self._block_goal(ctx, report, DollGoalStatus.SKIPPED, "BREAKTHROUGH_DISABLED")
+                    self._block_goal(
+                        ctx, report, reports, DollGoalStatus.SKIPPED, "BREAKTHROUGH_DISABLED"
+                    )
                     return None
                 if status.commander_capped:
-                    self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "COMMANDER_LEVEL_CAP")
+                    self._block_goal(
+                        ctx, report, reports, DollGoalStatus.BLOCKED, "COMMANDER_LEVEL_CAP"
+                    )
                     return None
                 mode = "breakthrough"
                 ctx.check_cancelled()
@@ -407,9 +445,32 @@ class DollProgressionPlanner(BaseTask):
                 ctx.guard_no_collapse_pieces(lv_frame, task_name=self.name)
                 ctx.publish_frame(lv_frame, page_id="refitting_level_up")
 
-                ctx.check_cancelled()
-                ctx.controller.click(self._ui.preview_max_level_point)
-                ctx.sleep_fn(self._ui_settle_sec)
+                if (
+                    goal.target_level < status.level_cap
+                    and self._ui.step_level_up_point is not None
+                ):
+                    clicks_needed = goal.target_level - status.current_level
+                    for _ in range(clicks_needed):
+                        ctx.check_cancelled()
+                        ctx.controller.click(self._ui.step_level_up_point)
+                        ctx.sleep_fn(self._ui_settle_sec)
+                else:
+                    ctx.check_cancelled()
+                    ctx.controller.click(self._ui.preview_max_level_point)
+                    ctx.sleep_fn(self._ui_settle_sec)
+                    if goal.target_level < status.level_cap:
+                        ctx.emit(
+                            "WARNING",
+                            "planner.level_cap_preview",
+                            (
+                                f"V1 previews up to level_cap={status.level_cap} for "
+                                f"{goal.doll_name!r} (target={goal.target_level}) because "
+                                "step_level_up_point is not configured."
+                            ),
+                            doll_name=goal.doll_name,
+                            target_level=goal.target_level,
+                            level_cap=status.level_cap,
+                        )
                 preview_frame = ctx.controller.capture()
                 ctx.guard_no_collapse_pieces(preview_frame, task_name=self.name)
                 ctx.publish_frame(preview_frame, page_id="refitting_level_up")
@@ -418,16 +479,27 @@ class DollProgressionPlanner(BaseTask):
 
             # Fail closed if either gold balance or upgrade cost could not be read via OCR.
             if deficit.gold_unreadable:
-                self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "GOLD_UNREADABLE")
+                self._block_goal(ctx, report, reports, DollGoalStatus.BLOCKED, "GOLD_UNREADABLE")
+                return None
+
+            # Fail closed if required material ratio/text could not be read via OCR.
+            if deficit.materials_unreadable:
+                self._block_goal(
+                    ctx, report, reports, DollGoalStatus.BLOCKED, "MATERIALS_UNREADABLE"
+                )
                 return None
 
             # Priority 1: Never allow gold balance to drop below min_gold_reserve.
             if deficit.gold_owned - deficit.gold_needed < ctx.safety.min_gold_reserve:
                 if not ctx.safety.allow_auto_farm:
-                    self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "GOLD_RESERVE_GUARDRAIL")
+                    self._block_goal(
+                        ctx, report, reports, DollGoalStatus.BLOCKED, "GOLD_RESERVE_GUARDRAIL"
+                    )
                     return None
                 if report.farm_cycles >= ctx.safety.max_farm_cycles_per_goal:
-                    self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "MAX_FARM_CYCLES_REACHED")
+                    self._block_goal(
+                        ctx, report, reports, DollGoalStatus.BLOCKED, "MAX_FARM_CYCLES_REACHED"
+                    )
                     return None
                 blocker = self._dispatch_supply(
                     ctx,
@@ -449,12 +521,15 @@ class DollProgressionPlanner(BaseTask):
                     self._block_goal(
                         ctx,
                         report,
+                        reports,
                         DollGoalStatus.BLOCKED,
                         "INSUFFICIENT_MATERIALS_NO_FARM",
                     )
                     return None
                 if report.farm_cycles >= ctx.safety.max_farm_cycles_per_goal:
-                    self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "MAX_FARM_CYCLES_REACHED")
+                    self._block_goal(
+                        ctx, report, reports, DollGoalStatus.BLOCKED, "MAX_FARM_CYCLES_REACHED"
+                    )
                     return None
                 if deficit.combat_report_short:
                     supply_cfg = SupplyStageConfig(
@@ -474,8 +549,16 @@ class DollProgressionPlanner(BaseTask):
                     return blocker
                 continue
 
-            # Priority 3: Materials and gold are sufficient; guard immediately before confirm.
-            ctx.guard_no_collapse_pieces(preview_frame, task_name=self.name)
+            # Priority 3: Materials and gold are sufficient; guard fresh frame before confirm.
+            ctx.check_cancelled()
+            confirm_check_frame = ctx.controller.capture()
+            ctx.guard_no_collapse_pieces(confirm_check_frame, task_name=self.name)
+            ctx.publish_frame(
+                confirm_check_frame,
+                page_id="refitting_breakthrough"
+                if mode == "breakthrough"
+                else "refitting_level_up",
+            )
             confirm_spec = (
                 self._ui.confirm_breakthrough_button
                 if mode == "breakthrough"
@@ -486,11 +569,12 @@ class DollProgressionPlanner(BaseTask):
                 if mode == "breakthrough"
                 else _CONFIRM_LEVEL_UP_OCR_KEYWORDS
             )
-            confirm_pt = self._locate_button(preview_frame, ctx, confirm_spec, confirm_kws)
+            confirm_pt = self._locate_button(confirm_check_frame, ctx, confirm_spec, confirm_kws)
             if confirm_pt is None:
                 self._block_goal(
                     ctx,
                     report,
+                    reports,
                     DollGoalStatus.BLOCKED,
                     f"CONFIRM_BUTTON_NOT_FOUND_{mode.upper()}",
                 )
@@ -507,7 +591,7 @@ class DollProgressionPlanner(BaseTask):
                 mode=mode,
             )
 
-        self._block_goal(ctx, report, DollGoalStatus.BLOCKED, "MAX_ITERATIONS_REACHED")
+        self._block_goal(ctx, report, reports, DollGoalStatus.BLOCKED, "MAX_ITERATIONS_REACHED")
         return None
 
     def run(self, ctx: TaskContext) -> TaskResult:
@@ -520,10 +604,13 @@ class DollProgressionPlanner(BaseTask):
                     status=DollGoalStatus.IN_PROGRESS,
                 )
                 reports.append(report)
+                self._push_progress(ctx, reports, goal.doll_name)
                 blocker = self._process_goal(ctx, goal, report, reports)
                 if blocker is not None:
+                    self._push_progress(ctx, reports, None)
                     return blocker
         except EmergencyStopError as exc:
+            self._push_progress(ctx, reports, None)
             ctx.emit(
                 "WARNING",
                 "task.emergency_stop",
@@ -536,11 +623,14 @@ class DollProgressionPlanner(BaseTask):
                 metrics=self._build_metrics(reports),
             )
         except HardGuardrailError as exc:
+            self._push_progress(ctx, reports, None)
             return TaskResult(
                 outcome=TaskOutcome.HARD_GUARDRAIL_COLLAPSE_PIECES,
                 summary=str(exc),
                 metrics=self._build_metrics(reports),
             )
+
+        self._push_progress(ctx, reports, None)
 
         metrics = self._build_metrics(reports)
         if all(r.status == DollGoalStatus.DONE for r in reports):

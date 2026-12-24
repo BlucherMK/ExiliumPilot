@@ -216,8 +216,10 @@ def replay(
 
     controller = ScenarioMockController(scenario)
     matcher = TemplateMatcher(loader.templates_dir)
-    ocr = LocalOcrEngine()
-    page_graph = PageGraph(pages, matcher, ocr, controller)
+    real_ocr = LocalOcrEngine()
+    noop_ocr = LocalOcrEngine(backend=lambda _img: [])
+    page_graph = PageGraph(pages, matcher, real_ocr, controller)
+    synthetic_page_graph = PageGraph(pages, matcher, noop_ocr, controller)
 
     visited: list[tuple[str, str, float, str | None]] = []
     seen: set[str] = {scenario.initial_state}
@@ -228,14 +230,21 @@ def replay(
         state_id = queue.popleft()
         controller.current_state = state_id
         frame = controller.capture()
+        state_spec = scenario.states[state_id]
+        has_real_frame = bool(state_spec.frame_path and Path(state_spec.frame_path).is_file())
+        active_graph = page_graph if has_real_frame else synthetic_page_graph
         note: str | None = None
-        try:
-            match = page_graph.detect_page(frame)
-            page_id, conf = match.page_id, match.confidence
-        except FileNotFoundError as exc:
-            page_id, conf = "UNKNOWN", 0.0
-            note = "missing_template"
-            missing_templates.add(str(exc))
+        match = active_graph.detect_page(frame)
+        page_id, conf = match.page_id, match.confidence
+        missing_anns = [
+            ann.label
+            for ann in match.annotations
+            if ann.kind == "template" and ann.text == "missing_template"
+        ]
+        if missing_anns:
+            missing_templates.update(missing_anns)
+            if page_id == "UNKNOWN":
+                note = "missing_template"
         visited.append((state_id, page_id, conf, note))
 
         for trans in scenario.states[state_id].transitions:

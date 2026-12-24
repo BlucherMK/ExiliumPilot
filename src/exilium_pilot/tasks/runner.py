@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from exilium_pilot.core.events import EngineEvent, EventBus, EventLevel
 from exilium_pilot.driver.hotkey import GlobalEmergencyStop
@@ -30,6 +31,7 @@ class TaskStatusSnapshot(BaseModel):
     last_result: TaskResult | None = None
     started_at: datetime | None = None
     error_message: str | None = None
+    progress: dict[str, Any] = Field(default_factory=dict)
 
 
 class TaskRunner:
@@ -66,6 +68,7 @@ class TaskRunner:
         self._idle_event.set()
         self._latest_frame: np.ndarray | None = None
         self._latest_annotations: list[DebugAnnotation] = []
+        self._progress: dict[str, Any] = {}
 
     def _emit(
         self,
@@ -102,6 +105,11 @@ class TaskRunner:
             self._latest_annotations = ann_copy
             self._current_page = page_id
 
+    def _store_progress(self, progress: dict[str, Any]) -> None:
+        snapshot = copy.deepcopy(progress)
+        with self._lock:
+            self._progress = snapshot
+
     def _start_locked(self, request: TaskRequest) -> str:
         builder = self._builders.get(request.kind)
         if builder is None:
@@ -118,6 +126,7 @@ class TaskRunner:
         self._last_result = None
         self._started_at = datetime.now(UTC)
         self._error_message = None
+        self._progress = {}
         self._stop_event = stop_event
         self._idle_event.clear()
 
@@ -159,11 +168,17 @@ class TaskRunner:
         with self._lock:
             if timed_out:
                 pass
-            elif self._stop_event is stop_event and self._status == TaskStatus.STOPPING:
-                self._status = TaskStatus.IDLE
-                self._current_task = None
-                self._thread = None
-                self._idle_event.set()
+            elif self._stop_event is stop_event:
+                if self._status == TaskStatus.STOPPING:
+                    self._status = TaskStatus.IDLE
+                    self._current_task = None
+                    self._thread = None
+                    self._idle_event.set()
+                if self._emergency_stop is not None and self._status in (
+                    TaskStatus.IDLE,
+                    TaskStatus.PAUSED_NEEDS_INTERVENTION,
+                ):
+                    self._emergency_stop.reset()
 
         if timed_out:
             self._emit(
@@ -194,6 +209,7 @@ class TaskRunner:
                 last_result=self._last_result,
                 started_at=self._started_at,
                 error_message=self._error_message,
+                progress=copy.deepcopy(self._progress),
             )
 
     def get_latest_frame(self) -> tuple[np.ndarray | None, list[DebugAnnotation], str]:
@@ -220,6 +236,7 @@ class TaskRunner:
         try:
             ctx = self._context_factory(stop_event)
             existing_cb = ctx.update_frame_callback
+            existing_progress_cb = ctx.update_progress_callback
 
             def _on_frame(
                 frame: np.ndarray,
@@ -230,7 +247,13 @@ class TaskRunner:
                 if existing_cb is not None:
                     existing_cb(frame, annotations, page_id)
 
+            def _on_progress(progress: dict[str, Any]) -> None:
+                self._store_progress(progress)
+                if existing_progress_cb is not None:
+                    existing_progress_cb(progress)
+
             ctx.update_frame_callback = _on_frame
+            ctx.update_progress_callback = _on_progress
             result = task.run(ctx)
         except EmergencyStopError as exc:
             result = TaskResult(
@@ -273,6 +296,11 @@ class TaskRunner:
                 self._status = next_status
                 self._current_task = None
                 self._thread = None
+                if self._emergency_stop is not None and next_status in (
+                    TaskStatus.IDLE,
+                    TaskStatus.PAUSED_NEEDS_INTERVENTION,
+                ):
+                    self._emergency_stop.reset()
                 self._idle_event.set()
 
         self._emit(

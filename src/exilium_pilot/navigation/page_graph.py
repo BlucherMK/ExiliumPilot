@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import heapq
+import threading
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -11,7 +12,7 @@ import numpy as np
 
 from exilium_pilot.core.events import EngineEvent, EventBus, EventLevel
 from exilium_pilot.driver.base import Controller
-from exilium_pilot.models.common import TaskOutcome
+from exilium_pilot.models.common import EmergencyStopError, TaskOutcome
 from exilium_pilot.models.vision import DebugAnnotation
 from exilium_pilot.navigation.healer import (
     DeterministicHealer,
@@ -160,6 +161,7 @@ class PageGraph:
         max_steps: int = 12,
         max_retries_per_step: int = 3,
         task_name: str = "navigation",
+        stop_event: threading.Event | None = None,
     ) -> bool:
         """Navigate from the current captured frame to ``target_page_id``."""
         if target_page_id not in self._pages_by_id:
@@ -170,6 +172,8 @@ class PageGraph:
         last_edge: tuple[str, str] | None = None
 
         for _ in range(max_steps):
+            if stop_event is not None and stop_event.is_set():
+                raise EmergencyStopError("Task stop requested during navigation.")
             frame = self._controller.capture()
             if self._healer is not None:
                 self._healer.guard_no_danger_keyword(frame, task_name=task_name)
@@ -194,6 +198,8 @@ class PageGraph:
                     RecoveryAction.NO_ACTION,
                 ):
                     return False
+                if action in (RecoveryAction.DISMISSED_POPUP, RecoveryAction.FALLBACK_NAV):
+                    history.clear()
                 continue
 
             if last_edge is not None:
@@ -220,6 +226,8 @@ class PageGraph:
                     RecoveryAction.NO_ACTION,
                 ):
                     return False
+                if action in (RecoveryAction.DISMISSED_POPUP, RecoveryAction.FALLBACK_NAV):
+                    history.clear()
                 continue
 
             try:
@@ -231,6 +239,8 @@ class PageGraph:
                     RecoveryAction.NO_ACTION,
                 ):
                     return False
+                if action in (RecoveryAction.DISMISSED_POPUP, RecoveryAction.FALLBACK_NAV):
+                    history.clear()
                 continue
 
             edge = path[0]
@@ -248,6 +258,8 @@ class PageGraph:
                     RecoveryAction.NO_ACTION,
                 ):
                     return False
+                if action in (RecoveryAction.DISMISSED_POPUP, RecoveryAction.FALLBACK_NAV):
+                    history.clear()
                 if action == RecoveryAction.DISMISSED_POPUP:
                     edge_attempts[edge_key] = max(0, max_retries_per_step - 1)
                 continue
@@ -258,6 +270,27 @@ class PageGraph:
                 frame, edge.action, self._matcher, self._ocr, self._controller
             )
             if ok and edge.wait_ms > 0:
-                self._step_sleep_fn(edge.wait_ms / 1000.0)
+                wait_sec = edge.wait_ms / 1000.0
+                if stop_event is not None and self._step_sleep_fn is time.sleep:
+                    if stop_event.wait(wait_sec):
+                        raise EmergencyStopError("Task stop requested during navigation.")
+                else:
+                    self._step_sleep_fn(wait_sec)
 
+        if stop_event is not None and stop_event.is_set():
+            raise EmergencyStopError("Task stop requested during navigation.")
+        final_frame = self._controller.capture()
+        if self._healer is not None:
+            self._healer.guard_no_danger_keyword(final_frame, task_name=task_name)
+        final_match = self.detect_page(final_frame)
+        if final_match.page_id == target_page_id:
+            if self._healer is not None:
+                self._healer.reset_failure_count()
+            self._publish(
+                "INFO",
+                "navigation",
+                f"Reached target page {target_page_id!r}",
+                {"task_name": task_name, "target": target_page_id},
+            )
+            return True
         return False

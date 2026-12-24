@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
 from collections import deque
 from datetime import UTC, datetime
@@ -33,22 +34,26 @@ class TemplateMatcher:
     def __init__(self, templates_dir: Path, event_bus: EventBus | None = None) -> None:
         self._templates_dir = Path(templates_dir)
         self._event_bus = event_bus
+        self._lock = threading.Lock()
         self._cache: dict[str, np.ndarray] = {}
         self._last_annotations: deque[DebugAnnotation] = deque(maxlen=100)
 
     @property
     def last_annotations(self) -> list[DebugAnnotation]:
         """Return recent debug annotations emitted by this matcher."""
-        return list(self._last_annotations)
+        with self._lock:
+            return list(self._last_annotations)
 
     def clear_cache(self) -> None:
         """Drop all cached template images from memory."""
-        self._cache.clear()
+        with self._lock:
+            self._cache.clear()
 
     def _load_template(self, relative_path: str) -> np.ndarray:
         tpl_path = self._templates_dir / relative_path
         cache_key = str(tpl_path)
-        cached = self._cache.get(cache_key)
+        with self._lock:
+            cached = self._cache.get(cache_key)
         if cached is not None:
             return cached
 
@@ -60,11 +65,13 @@ class TemplateMatcher:
         if template is None:
             raise ValueError(f"Failed to decode template image: {tpl_path}")
 
-        self._cache[cache_key] = template
+        with self._lock:
+            self._cache[cache_key] = template
         return template
 
     def _record_annotation(self, annotation: DebugAnnotation, spec_name: str) -> None:
-        self._last_annotations.append(annotation)
+        with self._lock:
+            self._last_annotations.append(annotation)
         if self._event_bus is not None:
             score_val = annotation.score if annotation.score is not None else 0.0
             self._event_bus.publish(

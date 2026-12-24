@@ -43,7 +43,10 @@ const GOAL_BADGE_STYLE: Record<DollGoalStatus, string> = {
 };
 
 function extractGoalReports(status: EngineStatusPayload | null): DollGoalReport[] {
-  const raw = status?.task.last_result?.metrics?.goals;
+  const liveRaw = status?.task.progress?.goals;
+  const fallbackRaw = status?.task.last_result?.metrics?.goals;
+  const raw =
+    Array.isArray(liveRaw) && liveRaw.length > 0 ? liveRaw : fallbackRaw;
   if (!Array.isArray(raw)) return [];
   return raw.filter((item): item is DollGoalReport => {
     return (
@@ -430,35 +433,65 @@ export function TaskCenterPanel({
               </p>
             ) : (
               <ul className="space-y-2.5">
-                {goalReports.map((report, idx) => (
-                  <li
-                    key={`${report.doll_name}-${idx}`}
-                    className="rounded border border-border-subtle bg-bg-base/70 p-3 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-100">
-                        {report.doll_name}
-                      </span>
-                      <span
-                        className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold ${GOAL_BADGE_STYLE[report.status] ?? GOAL_BADGE_STYLE.PENDING}`}
-                      >
-                        {report.status}
-                      </span>
-                    </div>
-                    <div className="mt-1.5 flex items-center gap-3 font-mono text-[11px] text-slate-400 tabular-nums">
-                      <span>
-                        Lv {report.current_level ?? "?"} / {report.level_cap ?? "?"}
-                      </span>
-                      <span>目标 Lv {report.target_level}</span>
-                      <span>补刷 {report.farm_cycles} 轮</span>
-                    </div>
-                    {report.reason && (
-                      <p className="mt-1 text-[11px] text-slate-400">
-                        {report.reason}
-                      </p>
-                    )}
-                  </li>
-                ))}
+                {goalReports.map((report, idx) => {
+                  const pct =
+                    report.status === "DONE"
+                      ? 100
+                      : report.target_level > 0 && report.current_level !== null
+                        ? Math.min(
+                            100,
+                            Math.max(
+                              0,
+                              Math.round(
+                                (report.current_level / report.target_level) *
+                                  100,
+                              ),
+                            ),
+                          )
+                        : 0;
+                  return (
+                    <li
+                      key={`${report.doll_name}-${idx}`}
+                      className="rounded border border-border-subtle bg-bg-base/70 p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-100">
+                          {report.doll_name}
+                        </span>
+                        <span
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold ${GOAL_BADGE_STYLE[report.status] ?? GOAL_BADGE_STYLE.PENDING}`}
+                        >
+                          {report.status}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-3 font-mono text-[11px] text-slate-400 tabular-nums">
+                        <span>
+                          Lv {report.current_level ?? "?"} /{" "}
+                          {report.level_cap ?? "?"}
+                        </span>
+                        <span>目标 Lv {report.target_level}</span>
+                        <span>补刷 {report.farm_cycles} 轮</span>
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className={`h-full transition-all ${
+                            report.status === "DONE"
+                              ? "bg-emerald-500"
+                              : report.status === "BLOCKED"
+                                ? "bg-red-500"
+                                : "bg-amber-500"
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      {report.reason && (
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          {report.reason}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </aside>
@@ -503,6 +536,9 @@ export function TaskCenterPanel({
                 onChange={(e) => setSubCategory(e.target.value)}
                 className="w-full rounded border border-border-strong bg-bg-base px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
               />
+              <span className="block text-[11px] text-slate-500">
+                V1 仅记录参数并沿用游戏当前选中档位，精细切档见 V1.1
+              </span>
             </label>
 
             <div className="space-y-1.5">
@@ -531,6 +567,9 @@ export function TaskCenterPanel({
                   />
                 )}
               </div>
+              <span className="block text-[11px] text-slate-500">
+                V1 仅记录参数并沿用游戏当前选中档位，精细切档见 V1.1
+              </span>
             </div>
 
             <label className="block space-y-1.5">

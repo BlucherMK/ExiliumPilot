@@ -7,6 +7,7 @@ import math
 import random
 import re
 import sys
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from exilium_pilot.driver.hotkey import GlobalEmergencyStop
 from exilium_pilot.models.common import (
     CaptureBlackFrameError,
     ElevationMismatchError,
+    ExiliumError,
     Point,
 )
 
@@ -94,21 +96,96 @@ class _INPUT(ctypes.Structure):
     ]
 
 
+_DLL_LOCK = threading.Lock()
+_KERNEL32: Any | None = None
+_ADVAPI32: Any | None = None
+_USER32: Any | None = None
+_DPI_LOCK = threading.Lock()
+_DPI_AWARE_ENABLED: bool | None = None
+
+
+def _get_kernel32() -> Any:
+    global _KERNEL32
+    if _KERNEL32 is None:
+        with _DLL_LOCK:
+            if _KERNEL32 is None:
+                dll = ctypes.WinDLL("kernel32", use_last_error=True)
+                dll.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+                dll.OpenProcess.restype = ctypes.c_void_p
+                dll.CloseHandle.argtypes = [ctypes.c_void_p]
+                dll.CloseHandle.restype = ctypes.c_int
+                _KERNEL32 = dll
+    return _KERNEL32
+
+
+def _get_advapi32() -> Any:
+    global _ADVAPI32
+    if _ADVAPI32 is None:
+        with _DLL_LOCK:
+            if _ADVAPI32 is None:
+                dll = ctypes.WinDLL("advapi32", use_last_error=True)
+                dll.OpenProcessToken.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_ulong,
+                    ctypes.POINTER(ctypes.c_void_p),
+                ]
+                dll.OpenProcessToken.restype = ctypes.c_int
+                dll.GetTokenInformation.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_int,
+                    ctypes.c_void_p,
+                    ctypes.c_ulong,
+                    ctypes.POINTER(ctypes.c_ulong),
+                ]
+                dll.GetTokenInformation.restype = ctypes.c_int
+                _ADVAPI32 = dll
+    return _ADVAPI32
+
+
+def _get_user32() -> Any:
+    global _USER32
+    if _USER32 is None:
+        with _DLL_LOCK:
+            if _USER32 is None:
+                dll = ctypes.WinDLL("user32", use_last_error=True)
+                dll.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+                dll.SetProcessDpiAwarenessContext.restype = ctypes.c_bool
+                dll.PrintWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+                dll.PrintWindow.restype = ctypes.c_int
+                dll.SendInput.argtypes = [ctypes.c_uint, ctypes.POINTER(_INPUT), ctypes.c_int]
+                dll.SendInput.restype = ctypes.c_uint
+                dll.GetSystemMetrics.argtypes = [ctypes.c_int]
+                dll.GetSystemMetrics.restype = ctypes.c_int
+                _USER32 = dll
+    return _USER32
+
+
+def get_dpi_aware_state() -> bool:
+    """Return the cached DPI awareness state without re-invoking Win32 initialization."""
+    return bool(_DPI_AWARE_ENABLED)
+
+
 def enable_per_monitor_dpi_awareness() -> bool:
-    """Declare Per-Monitor DPI Aware v2 for accurate Win32 client coordinate math."""
-    if sys.platform != "win32":
-        return False
-    try:
-        user32 = ctypes.windll.user32
-        user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
-        user32.SetProcessDpiAwarenessContext.restype = ctypes.c_bool
-        return bool(
-            user32.SetProcessDpiAwarenessContext(
-                ctypes.c_void_p(_DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+    """Declare Per-Monitor DPI Aware v2 once and cache the real Win32 result."""
+    global _DPI_AWARE_ENABLED
+    if _DPI_AWARE_ENABLED is not None:
+        return _DPI_AWARE_ENABLED
+    with _DPI_LOCK:
+        if _DPI_AWARE_ENABLED is not None:
+            return _DPI_AWARE_ENABLED
+        if sys.platform != "win32":
+            _DPI_AWARE_ENABLED = False
+            return False
+        try:
+            user32 = _get_user32()
+            _DPI_AWARE_ENABLED = bool(
+                user32.SetProcessDpiAwarenessContext(
+                    ctypes.c_void_p(_DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+                )
             )
-        )
-    except (AttributeError, OSError):
-        return False
+        except (AttributeError, OSError):
+            _DPI_AWARE_ENABLED = False
+        return _DPI_AWARE_ENABLED
 
 
 def _is_current_process_elevated() -> bool:
@@ -126,26 +203,8 @@ def _is_window_process_elevated(hwnd: int) -> bool:
         return False
     import win32process
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
-    kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
-    kernel32.OpenProcess.restype = ctypes.c_void_p
-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel32.CloseHandle.restype = ctypes.c_int
-    advapi32.OpenProcessToken.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_ulong,
-        ctypes.POINTER(ctypes.c_void_p),
-    ]
-    advapi32.OpenProcessToken.restype = ctypes.c_int
-    advapi32.GetTokenInformation.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int,
-        ctypes.c_void_p,
-        ctypes.c_ulong,
-        ctypes.POINTER(ctypes.c_ulong),
-    ]
-    advapi32.GetTokenInformation.restype = ctypes.c_int
+    kernel32 = _get_kernel32()
+    advapi32 = _get_advapi32()
     _, pid = win32process.GetWindowThreadProcessId(hwnd)
     if pid <= 0:
         return False
@@ -298,7 +357,7 @@ class PrintWindowCapture:
         title_pattern: str = "少女前线2",
         hwnd: int | None = None,
         *,
-        dpi_aware: bool = True,
+        dpi_aware: bool | None = None,
     ) -> None:
         self.title_pattern = title_pattern
         self._hwnd = hwnd
@@ -308,7 +367,9 @@ class PrintWindowCapture:
         import win32gui
 
         if self._hwnd is not None:
-            return self._hwnd, str(win32gui.GetWindowText(self._hwnd))
+            if win32gui.IsWindow(self._hwnd):
+                return self._hwnd, str(win32gui.GetWindowText(self._hwnd))
+            self._hwnd = None
         hwnd, title = _find_window_by_title(self.title_pattern)
         self._hwnd = hwnd
         return hwnd, title
@@ -342,9 +403,7 @@ class PrintWindowCapture:
             bitmap = win32ui.CreateBitmap()
             bitmap.CreateCompatibleBitmap(mfc_dc, win_w, win_h)
             old_bmp = save_dc.SelectObject(bitmap)
-            user32 = ctypes.windll.user32
-            user32.PrintWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
-            user32.PrintWindow.restype = ctypes.c_int
+            user32 = _get_user32()
             ok = int(user32.PrintWindow(hwnd, save_dc.GetSafeHdc(), _PW_RENDERFULLCONTENT))
             if ok == 0:
                 raise CaptureBlackFrameError(f"PrintWindow failed for hwnd={hwnd}.")
@@ -385,7 +444,7 @@ class PrintWindowCapture:
             title=title,
             client_width=cw,
             client_height=ch,
-            dpi_aware=self._dpi_aware,
+            dpi_aware=get_dpi_aware_state() if self._dpi_aware is None else self._dpi_aware,
             elevated_mismatch=check_process_elevation(hwnd),
             backend="print_window",
         )
@@ -399,7 +458,7 @@ class BitBltCapture:
         title_pattern: str = "少女前线2",
         hwnd: int | None = None,
         *,
-        dpi_aware: bool = True,
+        dpi_aware: bool | None = None,
     ) -> None:
         self.title_pattern = title_pattern
         self._hwnd = hwnd
@@ -409,7 +468,9 @@ class BitBltCapture:
         import win32gui
 
         if self._hwnd is not None:
-            return self._hwnd, str(win32gui.GetWindowText(self._hwnd))
+            if win32gui.IsWindow(self._hwnd):
+                return self._hwnd, str(win32gui.GetWindowText(self._hwnd))
+            self._hwnd = None
         hwnd, title = _find_window_by_title(self.title_pattern)
         self._hwnd = hwnd
         return hwnd, title
@@ -475,7 +536,7 @@ class BitBltCapture:
             title=title,
             client_width=cw,
             client_height=ch,
-            dpi_aware=self._dpi_aware,
+            dpi_aware=get_dpi_aware_state() if self._dpi_aware is None else self._dpi_aware,
             elevated_mismatch=check_process_elevation(hwnd),
             backend="bitblt",
         )
@@ -484,7 +545,7 @@ class BitBltCapture:
 def _client_to_virtual_desktop(hwnd: int, x: int, y: int) -> tuple[int, int]:
     import win32gui
 
-    user32 = ctypes.windll.user32
+    user32 = _get_user32()
     sx, sy = win32gui.ClientToScreen(hwnd, (x, y)) if hwnd else (x, y)
     vx = int(user32.GetSystemMetrics(_SM_XVIRTUALSCREEN))
     vy = int(user32.GetSystemMetrics(_SM_YVIRTUALSCREEN))
@@ -498,7 +559,7 @@ def _client_to_virtual_desktop(hwnd: int, x: int, y: int) -> tuple[int, int]:
 def _default_send_input(event: dict[str, Any]) -> None:
     if sys.platform != "win32":
         raise RuntimeError("SendInput is only supported on Windows.")
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32 = _get_user32()
     kind = str(event["kind"])
     hwnd = int(event.get("hwnd", 0))
 
@@ -535,8 +596,6 @@ def _default_send_input(event: dict[str, Any]) -> None:
     else:
         raise ValueError(f"Unsupported input event kind: {kind!r}")
 
-    user32.SendInput.argtypes = [ctypes.c_uint, ctypes.POINTER(_INPUT), ctypes.c_int]
-    user32.SendInput.restype = ctypes.c_uint
     ctypes.set_last_error(0)
     inserted = int(user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)))
     if inserted != 1:
@@ -585,6 +644,30 @@ def _emit_input_event(
     )
 
 
+def _default_is_iconic(hwnd: int) -> bool:
+    if sys.platform != "win32" or hwnd == 0:
+        return False
+    import win32gui
+
+    return bool(win32gui.IsIconic(hwnd))
+
+
+def _default_get_foreground_hwnd() -> int:
+    if sys.platform != "win32":
+        return 0
+    import win32gui
+
+    return int(win32gui.GetForegroundWindow())
+
+
+def _default_set_foreground_window(hwnd: int) -> None:
+    if sys.platform != "win32" or hwnd == 0:
+        return
+    import win32gui
+
+    win32gui.SetForegroundWindow(hwnd)
+
+
 class ForegroundHumanizedInput:
     """Humanized foreground input driver with Bezier paths, jitter, and safety guards."""
 
@@ -598,6 +681,9 @@ class ForegroundHumanizedInput:
         dry_run: bool = False,
         send_fn: Callable[[dict[str, Any]], None] | None = None,
         elevation_check_fn: Callable[[int], bool] | None = None,
+        is_iconic_fn: Callable[[int], bool] | None = None,
+        foreground_hwnd_fn: Callable[[], int] | None = None,
+        focus_window_fn: Callable[[int], Any] | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
         rng: random.Random | None = None,
     ) -> None:
@@ -608,16 +694,30 @@ class ForegroundHumanizedInput:
         self.dry_run = dry_run
         self._send_fn = send_fn or _default_send_input
         self._elevation_check_fn = elevation_check_fn or check_process_elevation
+        self._is_iconic_fn = is_iconic_fn or _default_is_iconic
+        self._foreground_hwnd_fn = foreground_hwnd_fn or _default_get_foreground_hwnd
+        self._focus_window_fn = focus_window_fn or _default_set_foreground_window
         self._sleep_fn = sleep_fn
         self._rng = rng or random.Random()
         self._last_pos = Point(x=CANONICAL_WIDTH // 2, y=CANONICAL_HEIGHT // 2)
 
     def _guard(self) -> None:
         self._emergency_stop.check_or_raise()
+        if not self.dry_run and self.hwnd == 0:
+            raise ExiliumError("Target game window not bound (hwnd=0); launch game first.")
         if self._elevation_check_fn(self.hwnd):
             raise ElevationMismatchError(
                 f"Target window hwnd={self.hwnd} runs elevated while ExiliumPilot does not."
             )
+        if not self.dry_run:
+            if self._is_iconic_fn(self.hwnd):
+                raise ExiliumError(
+                    "Target game window is minimized; restore it before running "
+                    "foreground automation."
+                )
+            if self._foreground_hwnd_fn() != self.hwnd:
+                self._focus_window_fn(self.hwnd)
+                self._sleep_fn(0.08)
 
     def _send(self, event: dict[str, Any]) -> None:
         if not self.dry_run:
@@ -837,6 +937,8 @@ class PostMessageInput:
 
     def _guard(self) -> None:
         self._emergency_stop.check_or_raise()
+        if not self.dry_run and self.hwnd == 0:
+            raise ExiliumError("Target game window not bound (hwnd=0); launch game first.")
         if self._elevation_check_fn(self.hwnd):
             raise ElevationMismatchError(
                 f"Target window hwnd={self.hwnd} runs elevated while ExiliumPilot does not."
@@ -999,12 +1101,36 @@ class Win32Controller(Controller):
                 f"Win32Controller dry_run ({dry_run}) does not match "
                 f"input_driver.dry_run ({input_driver.dry_run})."
             )
+        enable_per_monitor_dpi_awareness()
         self._capture = capture
         self._input_driver = input_driver
         self._mapper = mapper
         self._emergency_stop = emergency_stop or GlobalEmergencyStop()
         self._event_bus = event_bus
         self._dry_run = input_driver.dry_run
+
+    def _refresh_window_binding(self) -> None:
+        try:
+            win_info = self._capture.get_window_info()
+        except (ExiliumError, RuntimeError, OSError):
+            return
+        if win_info.hwnd <= 0 or win_info.client_width <= 0 or win_info.client_height <= 0:
+            return
+        current_hwnd = (
+            self._input_driver.hwnd
+            if isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
+            else win_info.hwnd
+        )
+        dims_changed = (
+            self._mapper.client_width != win_info.client_width
+            or self._mapper.client_height != win_info.client_height
+        )
+        if current_hwnd != win_info.hwnd or dims_changed:
+            if dims_changed:
+                self._mapper = CoordinateMapper(win_info.client_width, win_info.client_height)
+            if isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput):
+                self._input_driver.hwnd = win_info.hwnd
+                self._input_driver._mapper = self._mapper
 
     @property
     def is_dry_run(self) -> bool:
@@ -1016,28 +1142,54 @@ class Win32Controller(Controller):
 
     def capture(self) -> np.ndarray:
         self._emergency_stop.check_or_raise()
+        self._refresh_window_binding()
         self._mapper.validate_aspect_ratio()
         raw = self._capture.grab()
         return self._mapper.normalize_frame(raw)
 
     def click(self, pt: Point, *, jitter_px: int = 4) -> None:
         self._emergency_stop.check_or_raise()
+        if (
+            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
+            and self._input_driver.hwnd == 0
+        ):
+            self._refresh_window_binding()
         self._input_driver.click(pt, jitter_px=jitter_px)
 
     def long_press(self, pt: Point, duration_ms: int) -> None:
         self._emergency_stop.check_or_raise()
+        if (
+            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
+            and self._input_driver.hwnd == 0
+        ):
+            self._refresh_window_binding()
         self._input_driver.long_press(pt, duration_ms)
 
     def drag(self, start: Point, end: Point, duration_ms: int = 450) -> None:
         self._emergency_stop.check_or_raise()
+        if (
+            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
+            and self._input_driver.hwnd == 0
+        ):
+            self._refresh_window_binding()
         self._input_driver.drag(start, end, duration_ms=duration_ms)
 
     def scroll(self, pt: Point, delta: int) -> None:
         self._emergency_stop.check_or_raise()
+        if (
+            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
+            and self._input_driver.hwnd == 0
+        ):
+            self._refresh_window_binding()
         self._input_driver.scroll(pt, delta)
 
     def press_key(self, vk_code: int) -> None:
         self._emergency_stop.check_or_raise()
+        if (
+            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
+            and self._input_driver.hwnd == 0
+        ):
+            self._refresh_window_binding()
         self._input_driver.press_key(vk_code)
 
     def get_window_info(self) -> WindowInfo:

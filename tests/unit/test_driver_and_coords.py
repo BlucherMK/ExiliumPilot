@@ -38,6 +38,7 @@ from exilium_pilot.models.common import (
     CaptureBlackFrameError,
     ElevationMismatchError,
     EmergencyStopError,
+    ExiliumError,
     Point,
     Rect,
 )
@@ -227,6 +228,9 @@ def test_emergency_stop_interrupts_input_immediately(event_bus: EventBus) -> Non
         dry_run=False,
         send_fn=sent_events.append,
         elevation_check_fn=lambda _hwnd: False,
+        is_iconic_fn=lambda _hwnd: False,
+        foreground_hwnd_fn=lambda: 99,
+        focus_window_fn=lambda _hwnd: None,
         sleep_fn=lambda _s: None,
     )
     with pytest.raises(EmergencyStopError):
@@ -382,6 +386,9 @@ def test_mid_drag_emergency_stop_releases_at_last_sent_waypoint(event_bus: Event
         dry_run=False,
         send_fn=fg_events.append,
         elevation_check_fn=lambda _hwnd: False,
+        is_iconic_fn=lambda _hwnd: False,
+        foreground_hwnd_fn=lambda: 77,
+        focus_window_fn=lambda _hwnd: None,
         sleep_fn=fg_sleep,
         rng=random.Random(11),
     )
@@ -533,3 +540,112 @@ def test_post_message_scroll_screen_coords_and_stop_cleanup(event_bus: EventBus)
     dry_bg.scroll(Point(x=960, y=540), delta=-120)
     assert dry_screen_calls == []
     assert dry_msgs == []
+
+
+def test_input_guards_refuse_hwnd_zero_minimized_and_focus_before_send(
+    event_bus: EventBus,
+) -> None:
+    elev_calls: list[int] = []
+    sent: list[dict[str, Any]] = []
+    posted: list[tuple[int, int, int, int]] = []
+
+    fg_unbound = ForegroundHumanizedInput(
+        hwnd=0,
+        event_bus=event_bus,
+        dry_run=False,
+        send_fn=sent.append,
+        elevation_check_fn=lambda h: elev_calls.append(h) or False,
+        sleep_fn=lambda _s: None,
+    )
+    with pytest.raises(ExiliumError, match="hwnd=0"):
+        fg_unbound.click(Point(x=100, y=100))
+    assert elev_calls == []
+    assert sent == []
+
+    bg_unbound = PostMessageInput(
+        hwnd=0,
+        event_bus=event_bus,
+        dry_run=False,
+        post_fn=lambda h, m, w, lp: posted.append((h, m, w, lp)),
+        elevation_check_fn=lambda h: elev_calls.append(h) or False,
+        sleep_fn=lambda _s: None,
+    )
+    with pytest.raises(ExiliumError, match="hwnd=0"):
+        bg_unbound.click(Point(x=100, y=100))
+    assert elev_calls == []
+    assert posted == []
+
+    fg_min = ForegroundHumanizedInput(
+        hwnd=123,
+        event_bus=event_bus,
+        dry_run=False,
+        send_fn=sent.append,
+        elevation_check_fn=lambda _h: False,
+        is_iconic_fn=lambda _h: True,
+        foreground_hwnd_fn=lambda: 123,
+        focus_window_fn=lambda _h: None,
+        sleep_fn=lambda _s: None,
+    )
+    with pytest.raises(ExiliumError, match="minimized"):
+        fg_min.click(Point(x=100, y=100))
+    assert sent == []
+
+    order: list[str] = []
+    sleeps: list[float] = []
+    fg_focus = ForegroundHumanizedInput(
+        hwnd=123,
+        event_bus=event_bus,
+        dry_run=False,
+        send_fn=lambda ev: (order.append(f"send:{ev['kind']}"), sent.append(ev)),
+        elevation_check_fn=lambda _h: False,
+        is_iconic_fn=lambda _h: False,
+        foreground_hwnd_fn=lambda: 999,
+        focus_window_fn=lambda h: order.append(f"focus:{h}"),
+        sleep_fn=lambda sec: sleeps.append(sec),
+        rng=random.Random(1),
+    )
+    fg_focus.click(Point(x=100, y=100), jitter_px=0)
+    assert order[0] == "focus:123"
+    assert order[1] == "send:move"
+    assert sleeps[0] == pytest.approx(0.08)
+
+    # Verify Win32Controller._refresh_window_binding() rebinds hwnd and mapper on resize/relaunch.
+    class _DynamicCapture:
+        def __init__(self) -> None:
+            self.info = WindowInfo(
+                hwnd=456,
+                title="GF2",
+                client_width=1280,
+                client_height=720,
+                dpi_aware=True,
+                backend="print_window",
+            )
+
+        def grab(self) -> np.ndarray:
+            return np.full((720, 1280, 3), 25, dtype=np.uint8)
+
+        def get_window_info(self) -> WindowInfo:
+            return self.info
+
+    cap = _DynamicCapture()
+    rebound_driver = ForegroundHumanizedInput(
+        hwnd=0,
+        mapper=CoordinateMapper(CANONICAL_WIDTH, CANONICAL_HEIGHT),
+        event_bus=event_bus,
+        dry_run=True,
+        send_fn=lambda _e: None,
+        elevation_check_fn=lambda _h: False,
+        sleep_fn=lambda _s: None,
+    )
+    ctrl = Win32Controller(
+        cap,
+        rebound_driver,
+        CoordinateMapper(CANONICAL_WIDTH, CANONICAL_HEIGHT),
+        event_bus=event_bus,
+        dry_run=True,
+    )
+    frame = ctrl.capture()
+    assert frame.shape == (CANONICAL_HEIGHT, CANONICAL_WIDTH, 3)
+    assert rebound_driver.hwnd == 456
+    assert rebound_driver._mapper.client_width == 1280
+    assert rebound_driver._mapper.client_height == 720

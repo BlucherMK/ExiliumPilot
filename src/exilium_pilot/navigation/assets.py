@@ -128,7 +128,14 @@ class AssetLoader:
             popups.extend(self._load_popups_from_file(yaml_path))
         return popups
 
-    def _check_template_path(self, tpl: TemplateSpec, owner: str, errors: list[str]) -> None:
+    def _check_template_path(
+        self,
+        tpl: TemplateSpec,
+        owner: str,
+        errors: list[str],
+        *,
+        require_exists: bool = True,
+    ) -> None:
         rel = Path(tpl.path)
         if rel.is_absolute():
             errors.append(f"{owner}: template path must be relative: {tpl.path!r}")
@@ -138,7 +145,7 @@ class AssetLoader:
         if tpl_root not in candidate.parents:
             errors.append(f"{owner}: template path escapes templates_dir: {tpl.path!r}")
             return
-        if not candidate.is_file():
+        if require_exists and not candidate.is_file():
             errors.append(f"{owner}: missing template file: {tpl.path!r}")
 
     def validate_asset_pack(self, require_templates: bool = False) -> list[str]:
@@ -177,12 +184,18 @@ class AssetLoader:
                     errors.append(
                         f"Page {page.id!r} transition targets unknown page {trans.target!r}."
                     )
-            if require_templates:
-                for tpl in _collect_group_templates(page.anchors):
-                    self._check_template_path(tpl, f"page:{page.id}", errors)
-                for trans in page.transitions:
-                    for tpl in _collect_action_templates(trans.action):
-                        self._check_template_path(tpl, f"page:{page.id}->{trans.target}", errors)
+            for tpl in _collect_group_templates(page.anchors):
+                self._check_template_path(
+                    tpl, f"page:{page.id}", errors, require_exists=require_templates
+                )
+            for trans in page.transitions:
+                for tpl in _collect_action_templates(trans.action):
+                    self._check_template_path(
+                        tpl,
+                        f"page:{page.id}->{trans.target}",
+                        errors,
+                        require_exists=require_templates,
+                    )
 
         popups: list[PopupSpec] = []
         popups_dir = self.server_dir / "popups"
@@ -198,10 +211,16 @@ class AssetLoader:
             if popup.id in seen_popup_ids:
                 errors.append(f"Duplicate popup id: {popup.id!r}")
             seen_popup_ids.add(popup.id)
-            if require_templates:
-                for tpl in _collect_group_templates(popup.detect):
-                    self._check_template_path(tpl, f"popup:{popup.id}", errors)
-                for tpl in _collect_action_templates(popup.dismiss_action):
-                    self._check_template_path(tpl, f"popup:{popup.id}:dismiss", errors)
+            for tpl in _collect_group_templates(popup.detect):
+                self._check_template_path(
+                    tpl, f"popup:{popup.id}", errors, require_exists=require_templates
+                )
+            for tpl in _collect_action_templates(popup.dismiss_action):
+                self._check_template_path(
+                    tpl,
+                    f"popup:{popup.id}:dismiss",
+                    errors,
+                    require_exists=require_templates,
+                )
 
         return errors

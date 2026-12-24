@@ -221,8 +221,20 @@ class SupplyStageTask(BaseTask):
 
         try:
             ctx.check_cancelled()
+            if self.config.sub_category is not None or self.config.stage_tier != "highest":
+                ctx.emit(
+                    "WARNING",
+                    "supply.selector_notice",
+                    (
+                        "V1 farms the currently active stage slot; custom "
+                        f"sub_category={self.config.sub_category!r} and "
+                        f"stage_tier={self.config.stage_tier!r} require V1.1 tier selectors."
+                    ),
+                    sub_category=self.config.sub_category,
+                    stage_tier=self.config.stage_tier,
+                )
             if self.config.entry_mode == "supply_hub" and not ctx.page_graph.navigate_to(
-                target_page, task_name=self.name
+                target_page, task_name=self.name, stop_event=ctx.stop_event
             ):
                 return TaskResult(
                     outcome=TaskOutcome.HEALER_PAUSED,
@@ -329,6 +341,7 @@ class SupplyStageTask(BaseTask):
                     step = self._battle_policy.step(battle_frame, ctx)
                     if step == BattleStepResult.VICTORY:
                         won = True
+                        ctx.sleep_fn(self._poll_interval_sec)
                         break
                     if step == BattleStepResult.DEFEAT:
                         ctx.emit(

@@ -96,6 +96,7 @@ export interface TaskStatusSnapshot {
   last_result: TaskResult | null;
   started_at: string | null;
   error_message: string | null;
+  progress?: Record<string, unknown>;
 }
 
 export interface EngineStatusPayload {

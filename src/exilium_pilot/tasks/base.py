@@ -46,6 +46,7 @@ class TaskContext:
     stop_event: threading.Event
     sleep_fn: Callable[[float], None] = time.sleep
     update_frame_callback: Callable[[np.ndarray, list[DebugAnnotation], str], None] | None = None
+    update_progress_callback: Callable[[dict[str, Any]], None] | None = None
 
     def check_cancelled(self) -> None:
         """Raise ``EmergencyStopError`` immediately if cancellation was requested."""
@@ -81,6 +82,11 @@ class TaskContext:
                 list(annotations) if annotations is not None else [],
                 page_id,
             )
+
+    def update_progress(self, progress: dict[str, Any]) -> None:
+        """Push structured live task progress to the runner status snapshot."""
+        if self.update_progress_callback is not None:
+            self.update_progress_callback(dict(progress))
 
 
 def try_match_template(

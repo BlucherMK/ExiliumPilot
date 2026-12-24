@@ -936,3 +936,138 @@ def test_planner_waits_ui_settle_after_clicks_and_drags(tmp_path: Path) -> None:
     for idx in action_indices:
         assert idx + 1 < len(timeline)
         assert timeline[idx + 1] == ("sleep", 0.35)
+
+
+def test_planner_step_level_up_fresh_confirm_guard_esc_and_unreadable_materials(
+    tmp_path: Path,
+) -> None:
+    # 1. Configured step_level_up_point clicks target_level - current_level times.
+    step_pt = Point(x=1700, y=500)
+    ui_step = _make_refitting_ui().model_copy(update={"step_level_up_point": step_pt})
+    rig_step = _RigState(
+        dolls={"托洛洛": _DollSim(name="托洛洛", level=25, cap=30, next_level_after_up=28)}
+    )
+    ctx_step, _, _ = _build_harness(tmp_path / "step", ui_step, rig_step)
+    progress_updates: list[dict[str, object]] = []
+    ctx_step.update_progress_callback = progress_updates.append
+    step_clicks = 0
+    orig_click_step = ctx_step.controller.click
+
+    def track_step_click(pt: Point, *, jitter_px: int = 4) -> None:
+        nonlocal step_clicks
+        if rig_step.mode == "level_up_open" and pt == step_pt:
+            step_clicks += 1
+            if step_clicks == 3:
+                rig_step.mode = "level_up_preview"
+            return
+        orig_click_step(pt, jitter_px=jitter_px)
+
+    ctx_step.controller.click = track_step_click  # type: ignore[method-assign]
+    res_step = DollProgressionPlanner(
+        DollProgressionConfig(
+            goals=[DollGoal(doll_name="托洛洛", target_level=28, allow_breakthrough=False)]
+        ),
+        ui=ui_step,
+        supply_task_factory=_make_fake_supply_factory(
+            rig_step, lambda _c: TaskResult(outcome=TaskOutcome.SUCCESS, summary="unexpected")
+        ),
+    ).run(ctx_step)
+    assert res_step.outcome == TaskOutcome.SUCCESS
+    assert step_clicks == 3
+    assert any(u.get("active_doll") == "托洛洛" for u in progress_updates)
+    assert progress_updates[-1]["active_doll"] is None
+
+    # 2. Missing step_level_up_point emits planner.level_cap_preview WARNING.
+    ui_warn = _make_refitting_ui()
+    rig_warn = _RigState(
+        dolls={"琼玖": _DollSim(name="琼玖", level=25, cap=30, next_level_after_up=30)}
+    )
+    ctx_warn, _, bus_warn = _build_harness(tmp_path / "warn", ui_warn, rig_warn)
+    res_warn = DollProgressionPlanner(
+        DollProgressionConfig(
+            goals=[DollGoal(doll_name="琼玖", target_level=28, allow_breakthrough=False)]
+        ),
+        ui=ui_warn,
+        supply_task_factory=_make_fake_supply_factory(
+            rig_warn, lambda _c: TaskResult(outcome=TaskOutcome.SUCCESS, summary="unexpected")
+        ),
+    ).run(ctx_warn)
+    assert res_warn.outcome == TaskOutcome.SUCCESS
+    assert any(
+        ev.level == "WARNING" and ev.category == "planner.level_cap_preview"
+        for ev in bus_warn.recent()
+    )
+
+    # 3. Fresh pre-confirm capture blocks late-appearing collapse-piece modal.
+    rig_race = _RigState(dolls={"闪电": _DollSim(name="闪电", level=25, cap=30)})
+    ctx_race, _, _ = _build_harness(tmp_path / "race", ui_warn, rig_race)
+    orig_capture = ctx_race.controller.capture
+    preview_caps = 0
+
+    def race_capture() -> np.ndarray:
+        nonlocal preview_caps
+        if rig_race.mode == "level_up_preview":
+            preview_caps += 1
+            if preview_caps == 2:
+                rig_race.danger_in_mode = "level_up_preview"
+        return orig_capture()
+
+    ctx_race.controller.capture = race_capture  # type: ignore[method-assign]
+    res_race = DollProgressionPlanner(
+        DollProgressionConfig(goals=[DollGoal(doll_name="闪电", target_level=30)]),
+        ui=ui_warn,
+        supply_task_factory=_make_fake_supply_factory(
+            rig_race, lambda _c: TaskResult(outcome=TaskOutcome.SUCCESS, summary="unexpected")
+        ),
+    ).run(ctx_race)
+    assert res_race.outcome == TaskOutcome.HARD_GUARDRAIL_COLLAPSE_PIECES
+    assert rig_race.confirm_clicks == []
+
+    # 4. Breakthrough source fallback presses ESC (0x1B) to close popup before supply_hub.
+    rig_esc = _RigState(
+        dolls={
+            "维普蕾": _DollSim(name="维普蕾", level=30, cap=30, bt_mat_text="1/10", next_cap=40)
+        },
+        source_jump_text=None,
+    )
+    ctx_esc, ctrl_esc, _ = _build_harness(tmp_path / "esc", ui_warn, rig_esc)
+    orig_click_esc = ctx_esc.controller.click
+
+    def finish_bt_esc(pt: Point, *, jitter_px: int = 4) -> None:
+        was_bt = rig_esc.mode == "bt_preview"
+        orig_click_esc(pt, jitter_px=jitter_px)
+        if was_bt and rig_esc.dolls["维普蕾"].cap == 40:
+            rig_esc.dolls["维普蕾"].level = 35
+
+    ctx_esc.controller.click = finish_bt_esc  # type: ignore[method-assign]
+
+    def fill_bt(_cfg: SupplyStageConfig) -> TaskResult:
+        rig_esc.dolls["维普蕾"].bt_mat_text = "10/10"
+        return TaskResult(outcome=TaskOutcome.SUCCESS, summary="farmed")
+
+    res_esc = DollProgressionPlanner(
+        DollProgressionConfig(
+            goals=[DollGoal(doll_name="维普蕾", target_level=35, allow_breakthrough=True)]
+        ),
+        ui=ui_warn,
+        supply_task_factory=_make_fake_supply_factory(rig_esc, fill_bt),
+    ).run(ctx_esc)
+    assert res_esc.outcome == TaskOutcome.SUCCESS
+    assert any(a.kind == "press_key" and a.value == 0x1B for a in ctrl_esc.actions)
+
+    # 5. Unreadable (empty) material OCR boxes fail closed with MATERIALS_UNREADABLE.
+    rig_unr = _RigState(
+        dolls={"克罗丽科": _DollSim(name="克罗丽科", level=25, cap=30, report_text="")}
+    )
+    ctx_unr, _, _ = _build_harness(tmp_path / "unr", ui_warn, rig_unr)
+    res_unr = DollProgressionPlanner(
+        DollProgressionConfig(goals=[DollGoal(doll_name="克罗丽科", target_level=30)]),
+        ui=ui_warn,
+        supply_task_factory=_make_fake_supply_factory(
+            rig_unr, lambda _c: TaskResult(outcome=TaskOutcome.SUCCESS, summary="unexpected")
+        ),
+    ).run(ctx_unr)
+    assert res_unr.outcome == TaskOutcome.PARTIAL_BLOCKED
+    assert res_unr.metrics["goals"][0]["status"] == DollGoalStatus.BLOCKED
+    assert res_unr.metrics["goals"][0]["reason"] == "MATERIALS_UNREADABLE"
+    assert rig_unr.confirm_clicks == []

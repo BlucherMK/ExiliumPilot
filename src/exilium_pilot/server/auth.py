@@ -6,7 +6,7 @@ import ipaddress
 import secrets
 
 from fastapi import HTTPException, Request, WebSocket, status
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 
 def is_loopback_host(host: str) -> bool:
@@ -44,6 +44,16 @@ class ServerSecurityConfig(BaseModel):
     host: str = "127.0.0.1"
     api_token: str | None = None
     lan_readonly: bool = False
+
+    @model_validator(mode="after")
+    def _reject_unauthenticated_lan_write(self) -> ServerSecurityConfig:
+        token = self.api_token.strip() if self.api_token and self.api_token.strip() else None
+        if not is_loopback_host(self.host) and not self.lan_readonly and token is None:
+            raise ValueError(
+                "Non-loopback bind with lan_readonly=False requires api_token; "
+                "use ServerSecurityConfig.resolve() to auto-generate one."
+            )
+        return self
 
     @property
     def is_loopback(self) -> bool:
