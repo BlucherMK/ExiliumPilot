@@ -342,8 +342,8 @@ export async function fetchSnapshotBlobUrl(
 }
 
 export const apiClient = {
-  getStatus: (): Promise<EngineStatusPayload> =>
-    apiFetch<EngineStatusPayload>("/api/status"),
+  getStatus: (signal?: AbortSignal): Promise<EngineStatusPayload> =>
+    apiFetch<EngineStatusPayload>("/api/status", { signal }),
 
   getConfig: (): Promise<AppConfig> => apiFetch<AppConfig>("/api/config"),
 
@@ -385,6 +385,9 @@ export const apiClient = {
   listSnapshots: (): Promise<SnapshotEntry[]> =>
     apiFetch<SnapshotEntry[]>("/api/snapshots"),
 
-  getEvents: (limit = 200): Promise<EngineEvent[]> =>
-    apiFetch<EngineEvent[]>(`/api/events?limit=${encodeURIComponent(String(limit))}`),
+  getEvents: (limit = 200, signal?: AbortSignal): Promise<EngineEvent[]> =>
+    apiFetch<EngineEvent[]>(
+      `/api/events?limit=${encodeURIComponent(String(limit))}`,
+      { signal },
+    ),
 };

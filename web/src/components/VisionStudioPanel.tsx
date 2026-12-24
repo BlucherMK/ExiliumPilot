@@ -303,11 +303,12 @@ export function VisionStudioPanel({
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
     const x = Math.round(((e.clientX - rect.left) / rect.width) * CANONICAL_W);
     const y = Math.round(((e.clientY - rect.top) / rect.height) * CANONICAL_H);
     return {
-      x: clamp(x, 0, CANONICAL_W),
-      y: clamp(y, 0, CANONICAL_H),
+      x: clamp(x, 0, CANONICAL_W - 1),
+      y: clamp(y, 0, CANONICAL_H - 1),
     };
   };
 
@@ -315,8 +316,15 @@ export function VisionStudioPanel({
     if (!loadedImageRef.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = clientToCanonical(e);
-    dragStartRef.current = pt;
-    setSelection({ x: pt.x, y: pt.y, w: 1, h: 1 });
+    const x = clamp(pt.x, 0, CANONICAL_W - 1);
+    const y = clamp(pt.y, 0, CANONICAL_H - 1);
+    dragStartRef.current = { x, y };
+    setSelection({
+      x,
+      y,
+      w: clamp(1, 1, CANONICAL_W - x),
+      h: clamp(1, 1, CANONICAL_H - y),
+    });
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -324,15 +332,15 @@ export function VisionStudioPanel({
     setCursorPt(pt);
     const start = dragStartRef.current;
     if (!start) return;
-    const x1 = Math.min(start.x, pt.x);
-    const y1 = Math.min(start.y, pt.y);
-    const x2 = Math.max(start.x, pt.x);
-    const y2 = Math.max(start.y, pt.y);
+    const x1 = clamp(Math.min(start.x, pt.x), 0, CANONICAL_W - 1);
+    const y1 = clamp(Math.min(start.y, pt.y), 0, CANONICAL_H - 1);
+    const x2 = clamp(Math.max(start.x, pt.x), x1 + 1, CANONICAL_W);
+    const y2 = clamp(Math.max(start.y, pt.y), y1 + 1, CANONICAL_H);
     setSelection({
       x: x1,
       y: y1,
-      w: Math.max(1, x2 - x1),
-      h: Math.max(1, y2 - y1),
+      w: clamp(x2 - x1, 1, CANONICAL_W - x1),
+      h: clamp(y2 - y1, 1, CANONICAL_H - y1),
     });
   };
 
@@ -554,7 +562,19 @@ export function VisionStudioPanel({
                   <input
                     type="number"
                     min={field === "w" || field === "h" ? 1 : 0}
-                    max={field === "x" || field === "w" ? CANONICAL_W : CANONICAL_H}
+                    max={
+                      field === "x"
+                        ? CANONICAL_W - 1
+                        : field === "y"
+                          ? CANONICAL_H - 1
+                          : field === "w"
+                            ? selection
+                              ? CANONICAL_W - selection.x
+                              : CANONICAL_W
+                            : selection
+                              ? CANONICAL_H - selection.y
+                              : CANONICAL_H
+                    }
                     value={selection ? selection[field] : ""}
                     placeholder="—"
                     disabled={!selection}

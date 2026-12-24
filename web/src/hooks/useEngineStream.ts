@@ -22,6 +22,10 @@ function eventKey(ev: EngineEvent): string {
   return `${ev.timestamp}|${ev.level}|${ev.category}|${ev.message}`;
 }
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "AbortError";
+}
+
 export interface EngineStreamState {
   connectionState: ConnectionState;
   status: EngineStatusPayload | null;
@@ -51,6 +55,37 @@ export function useEngineStream(): EngineStreamState {
 
   const seenEventKeysRef = useRef<Set<string>>(new Set());
   const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const pingTimerRef = useRef<number | null>(null);
+  const authRejectedRef = useRef(false);
+  const generationRef = useRef(0);
+
+  const clearTimers = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (pingTimerRef.current !== null) {
+      window.clearInterval(pingTimerRef.current);
+      pingTimerRef.current = null;
+    }
+  }, []);
+
+  const haltWsForAuth = useCallback(
+    (message: string) => {
+      authRejectedRef.current = true;
+      setAuthRequired(true);
+      setConnectionState("auth_error");
+      setLastError(message);
+      clearTimers();
+      if (wsRef.current) {
+        const active = wsRef.current;
+        wsRef.current = null;
+        active.close();
+      }
+    },
+    [clearTimers],
+  );
 
   const appendEvents = useCallback((incoming: EngineEvent[]) => {
     if (incoming.length === 0) return;
@@ -75,34 +110,59 @@ export function useEngineStream(): EngineStreamState {
     });
   }, []);
 
-  const refreshStatus = useCallback(async () => {
-    try {
-      const next = await apiClient.getStatus();
-      setStatus(next);
-      setAuthRequired(next.security.auth_required);
-      setLastError(null);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setAuthRequired(true);
-        setConnectionState("auth_error");
-        setLastError("需要 Bearer Token 才能访问受保护的局域网接口");
-      } else {
-        setLastError(err instanceof Error ? err.message : String(err));
+  const refreshStatusInternal = useCallback(
+    async (signal?: AbortSignal, expectedGen?: number) => {
+      const gen = expectedGen ?? generationRef.current;
+      try {
+        const next = await apiClient.getStatus(signal);
+        if (signal?.aborted || gen !== generationRef.current) return;
+        authRejectedRef.current = false;
+        setStatus(next);
+        setAuthRequired(next.security.auth_required);
+        setLastError(null);
+      } catch (err) {
+        if (isAbortError(err) || signal?.aborted || gen !== generationRef.current) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          haltWsForAuth("需要 Bearer Token 才能访问受保护的局域网接口");
+        } else {
+          setLastError(err instanceof Error ? err.message : String(err));
+        }
       }
-    }
-  }, []);
+    },
+    [haltWsForAuth],
+  );
 
-  const refreshEvents = useCallback(async () => {
-    try {
-      const list = await apiClient.getEvents(200);
-      seenEventKeysRef.current = new Set(list.map(eventKey));
-      setEvents(list);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setAuthRequired(true);
+  const refreshEventsInternal = useCallback(
+    async (signal?: AbortSignal, expectedGen?: number) => {
+      const gen = expectedGen ?? generationRef.current;
+      try {
+        const list = await apiClient.getEvents(200, signal);
+        if (signal?.aborted || gen !== generationRef.current) return;
+        seenEventKeysRef.current = new Set(list.map(eventKey));
+        setEvents(list);
+      } catch (err) {
+        if (isAbortError(err) || signal?.aborted || gen !== generationRef.current) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          haltWsForAuth("需要 Bearer Token 才能访问受保护的局域网接口");
+        }
       }
-    }
-  }, []);
+    },
+    [haltWsForAuth],
+  );
+
+  const refreshStatus = useCallback(
+    () => refreshStatusInternal(),
+    [refreshStatusInternal],
+  );
+
+  const refreshEvents = useCallback(
+    () => refreshEventsInternal(),
+    [refreshEventsInternal],
+  );
 
   const clearEvents = useCallback(() => {
     seenEventKeysRef.current.clear();
@@ -111,6 +171,7 @@ export function useEngineStream(): EngineStreamState {
 
   const applyToken = useCallback((nextToken: string) => {
     const cleaned = nextToken.trim();
+    authRejectedRef.current = false;
     setStoredToken(cleaned);
     setToken(cleaned);
     setLastError(null);
@@ -118,6 +179,7 @@ export function useEngineStream(): EngineStreamState {
   }, []);
 
   const reconnect = useCallback(() => {
+    authRejectedRef.current = false;
     setLastError(null);
     setConnectNonce((n) => n + 1);
   }, []);
@@ -128,17 +190,18 @@ export function useEngineStream(): EngineStreamState {
 
   useEffect(() => {
     let disposed = false;
-    let reconnectTimer: number | null = null;
-    let pingTimer: number | null = null;
     let attempt = 0;
+    const gen = generationRef.current + 1;
+    generationRef.current = gen;
+    authRejectedRef.current = false;
 
-    const hydrate = async () => {
-      await Promise.all([refreshStatus(), refreshEvents()]);
-    };
-    void hydrate();
+    const abortController = new AbortController();
+
+    const isStale = () =>
+      disposed || gen !== generationRef.current || abortController.signal.aborted;
 
     const connect = () => {
-      if (disposed) return;
+      if (isStale() || authRejectedRef.current) return;
       setConnectionState("connecting");
 
       const wsUrl = buildWsUrl(token);
@@ -146,18 +209,24 @@ export function useEngineStream(): EngineStreamState {
       try {
         ws = new WebSocket(wsUrl);
       } catch (err) {
-        setConnectionState("closed");
-        setLastError(err instanceof Error ? err.message : "WebSocket 初始化失败");
+        if (!isStale() && !authRejectedRef.current) {
+          setConnectionState("closed");
+          setLastError(err instanceof Error ? err.message : "WebSocket 初始化失败");
+        }
         return;
       }
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (disposed || wsRef.current !== ws) return;
+        if (isStale() || wsRef.current !== ws || authRejectedRef.current) {
+          ws.close();
+          return;
+        }
         attempt = 0;
         setConnectionState("open");
         setLastError(null);
-        pingTimer = window.setInterval(() => {
+        clearTimers();
+        pingTimerRef.current = window.setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: "ping" }));
           }
@@ -165,7 +234,7 @@ export function useEngineStream(): EngineStreamState {
       };
 
       ws.onmessage = (evt) => {
-        if (disposed || wsRef.current !== ws) return;
+        if (isStale() || wsRef.current !== ws || authRejectedRef.current) return;
         try {
           const msg = JSON.parse(String(evt.data)) as WsServerMessage;
           if (msg.type === "status") {
@@ -184,19 +253,21 @@ export function useEngineStream(): EngineStreamState {
       };
 
       ws.onclose = (evt) => {
-        if (pingTimer !== null) {
-          window.clearInterval(pingTimer);
-          pingTimer = null;
+        if (pingTimerRef.current !== null) {
+          window.clearInterval(pingTimerRef.current);
+          pingTimerRef.current = null;
         }
         if (wsRef.current === ws) {
           wsRef.current = null;
         }
-        if (disposed) return;
+        if (isStale()) return;
 
         if (evt.code === 1008) {
+          haltWsForAuth("WebSocket 鉴权失败 (1008)：请输入有效的 Bearer Token");
+          return;
+        }
+        if (authRejectedRef.current) {
           setConnectionState("auth_error");
-          setAuthRequired(true);
-          setLastError("WebSocket 鉴权失败 (1008)：请输入有效的 Bearer Token");
           return;
         }
 
@@ -204,7 +275,7 @@ export function useEngineStream(): EngineStreamState {
         const delay =
           RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)];
         attempt += 1;
-        reconnectTimer = window.setTimeout(connect, delay);
+        reconnectTimerRef.current = window.setTimeout(connect, delay);
       };
 
       ws.onerror = () => {
@@ -212,19 +283,38 @@ export function useEngineStream(): EngineStreamState {
       };
     };
 
-    connect();
+    const hydrateThenConnect = async () => {
+      setConnectionState("connecting");
+      await Promise.all([
+        refreshStatusInternal(abortController.signal, gen),
+        refreshEventsInternal(abortController.signal, gen),
+      ]);
+      if (isStale() || authRejectedRef.current) return;
+      connect();
+    };
+
+    void hydrateThenConnect();
 
     return () => {
       disposed = true;
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      if (pingTimer !== null) window.clearInterval(pingTimer);
+      generationRef.current += 1;
+      abortController.abort();
+      clearTimers();
       if (wsRef.current) {
         const current = wsRef.current;
         wsRef.current = null;
         current.close();
       }
     };
-  }, [appendEvents, connectNonce, refreshEvents, refreshStatus, token]);
+  }, [
+    appendEvents,
+    clearTimers,
+    connectNonce,
+    haltWsForAuth,
+    refreshEventsInternal,
+    refreshStatusInternal,
+    token,
+  ]);
 
   return {
     connectionState,
