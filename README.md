@@ -87,7 +87,19 @@ npm run build
 cd ..
 ```
 
-### 离线演示（无需启动游戏客户端）
+### 桌面 App 模式（推荐，免命令行）
+
+无需敲命令或手动打开浏览器，提供原生 Windows 桌面窗口（基于系统 Edge WebView2）：
+
+- **本机直接双击**：在仓库根目录双击 `ExiliumPilot.vbs`（无黑框窗口），自动打开独立暗色桌面客户端；关闭窗口自动释放后台引擎与 `F10` 热键。
+- **应用内切换实机 / 演示**：点击顶部状态栏的 **`LIVE 实机` / `MOCK 演示`** 按钮即可在空闲时热切换模式。
+- **打包独立绿色版 `.exe`（用于 GitHub Releases 分发）**：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\build_app.ps1
+  ```
+  打包产物位于 `dist\ExiliumPilot\ExiliumPilot.exe`（附带可直接编辑的 `assets\` 目录），普通玩家下载解压后双击即可运行，无需安装 Python 或 Node.js。
+
+### 离线演示（命令行模式，无需启动游戏客户端）
 
 使用内置的 `ScenarioMockController` 启动 Web 控制台与实时遥测流：
 
@@ -136,6 +148,7 @@ uv run exilium replay tests/fixtures/demo_scenario.yaml
 
 | 命令 | 主要参数 | 说明 |
 | --- | --- | --- |
+| `app` | `--mock`、`--width`、`--height`、`--assets` | 以原生 Windows 桌面 App 窗口启动 ExiliumPilot（等价于直接运行 `exilium-app`）。 |
 | `serve` | `--host`（默认 `127.0.0.1`）、`--port`（默认 `8765`）、`--mock`、`--scenario`、`--assets`、`--api-token`、`--lan-readonly` | 启动 FastAPI 控制服务、`/ws/stream` 遥测流，并在存在 `web/dist/index.html` 时托管 WebUI。 |
 | `run` | `<config_yaml>`、`--dry-run`、`--mock`、`--scenario`、`--assets` | 执行单个 `TaskRequest` YAML 直至完成，并输出 JSON 结果摘要。 |
 | `verify-assets` | `--server`（`cn`/`global`，默认 `cn`）、`--assets`、`--strict` | 校验 `manifest.yaml`、页面、弹窗与跳转目标；加 `--strict` 时强制要求所有模板 PNG 文件存在。 |

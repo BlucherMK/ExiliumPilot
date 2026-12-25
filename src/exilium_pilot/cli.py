@@ -275,5 +275,24 @@ def replay(
     typer.echo(f"Final counters: {controller.counters}")
 
 
+@app.command("app")
+def launch_app(
+    mock: Annotated[
+        bool, typer.Option("--mock", help="Start desktop App in offline mock mode.")
+    ] = False,
+    width: Annotated[int, typer.Option("--width", help="Initial window width.")] = 1360,
+    height: Annotated[int, typer.Option("--height", help="Initial window height.")] = 860,
+    assets: Annotated[
+        Path | None, typer.Option("--assets", help="Override assets directory.")
+    ] = None,
+) -> None:
+    """Launch ExiliumPilot inside a native desktop App window (no browser needed)."""
+    from exilium_pilot.desktop import launch_desktop_app
+
+    code = launch_desktop_app(mock=mock, width=width, height=height, assets=assets)
+    if code != 0:
+        raise typer.Exit(code=code)
+
+
 if __name__ == "__main__":
     app()

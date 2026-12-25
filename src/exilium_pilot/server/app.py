@@ -85,6 +85,12 @@ class TemplateSaveRequest(BaseModel):
     threshold: float = Field(default=0.82, ge=0.0, le=1.0)
 
 
+class RuntimeModeRequest(BaseModel):
+    """Payload for switching between live Win32 mode and offline mock mode while idle."""
+
+    mock_mode: bool
+
+
 @dataclass
 class EngineRuntime:
     """Shared engine dependencies exposed via FastAPI REST and WebSocket endpoints."""
@@ -101,6 +107,7 @@ class EngineRuntime:
     snapshot_dir: Path
     mock_mode: bool = False
     emergency_stop: GlobalEmergencyStop | None = None
+    scenario_path: Path | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _cached_window_info: tuple[float, WindowInfo] | None = field(
         default=None, init=False, repr=False
@@ -166,6 +173,32 @@ def _build_win32_controller(
     )
 
 
+def _build_mock_controller(
+    *,
+    config: AppConfig,
+    emergency_stop: GlobalEmergencyStop,
+    event_bus: EventBus,
+    scenario: MockScenario | None = None,
+    scenario_path: Path | None = None,
+) -> ScenarioMockController:
+    if scenario is not None:
+        loaded_scenario = scenario
+    elif scenario_path is not None and scenario_path.is_file():
+        loaded_scenario = MockScenario.from_yaml(scenario_path)
+    else:
+        loaded_scenario = MockScenario(
+            name="default",
+            initial_state="lobby",
+            states={"lobby": MockState(id="lobby")},
+        )
+    return ScenarioMockController(
+        loaded_scenario,
+        emergency_stop=emergency_stop,
+        dry_run=config.safety.dry_run,
+        event_bus=event_bus,
+    )
+
+
 def build_runtime(
     *,
     config: AppConfig | None = None,
@@ -190,21 +223,14 @@ def build_runtime(
     use_mock = mock_mode or cfg.capture.backend == "mock"
     controller: Controller
     if use_mock:
-        if scenario is not None:
-            loaded_scenario = scenario
-        elif scenario_path is not None:
-            loaded_scenario = MockScenario.from_yaml(scenario_path)
-        else:
-            loaded_scenario = MockScenario(
-                name="default",
-                initial_state="lobby",
-                states={"lobby": MockState(id="lobby")},
-            )
-        controller = ScenarioMockController(
-            loaded_scenario,
+        if scenario is None and scenario_path is not None and not scenario_path.is_file():
+            raise FileNotFoundError(f"Mock scenario YAML not found: {scenario_path}")
+        controller = _build_mock_controller(
+            config=cfg,
             emergency_stop=emergency_stop,
-            dry_run=cfg.safety.dry_run,
             event_bus=bus,
+            scenario=scenario,
+            scenario_path=scenario_path,
         )
     else:
         controller = _build_win32_controller(cfg, emergency_stop, bus)
@@ -263,6 +289,7 @@ def build_runtime(
         snapshot_dir=Path(snapshot_dir),
         mock_mode=use_mock,
         emergency_stop=emergency_stop,
+        scenario_path=Path(scenario_path) if scenario_path is not None else None,
     )
     runtime_holder.append(runtime)
     return runtime
@@ -608,6 +635,66 @@ def create_app(
                 old_matcher.clear_cache()
 
         return runtime.config.model_dump(mode="json")
+
+    @app.post("/api/runtime/mode", dependencies=[Depends(verify_write_access)])
+    def set_runtime_mode(req: RuntimeModeRequest) -> dict[str, Any]:
+        unchanged = False
+        with runtime._lock:
+            runner_status = runtime.runner.get_status_snapshot().status
+            if runner_status in (TaskStatus.RUNNING, TaskStatus.STOPPING):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Cannot switch runtime mode while task runner is {runner_status.value}.",
+                )
+            if req.mock_mode == runtime.mock_mode:
+                unchanged = True
+            else:
+                es = runtime.emergency_stop or GlobalEmergencyStop(
+                    vk_code=runtime.config.input.emergency_stop_vk
+                )
+                if runtime.emergency_stop is None:
+                    runtime.emergency_stop = es
+
+                next_controller: Controller
+                if req.mock_mode:
+                    next_controller = _build_mock_controller(
+                        config=runtime.config,
+                        emergency_stop=es,
+                        event_bus=runtime.event_bus,
+                        scenario_path=runtime.scenario_path,
+                    )
+                else:
+                    next_controller = _build_win32_controller(
+                        runtime.config,
+                        es,
+                        runtime.event_bus,
+                    )
+
+                next_matcher, next_healer, next_page_graph = _prepare_server_assets(
+                    runtime, runtime.config, next_controller
+                )
+                next_controller.set_dry_run(runtime.config.safety.dry_run)
+                runtime.controller = next_controller
+                runtime.matcher = next_matcher
+                runtime.healer = next_healer
+                runtime.page_graph = next_page_graph
+                runtime.mock_mode = req.mock_mode
+                runtime._cached_window_info = None
+
+        if unchanged:
+            return _status_payload(runtime, sec)
+
+        mode_label = "MOCK" if req.mock_mode else "LIVE_WIN32"
+        runtime.event_bus.publish(
+            EngineEvent(
+                timestamp=datetime.now(UTC),
+                level="INFO",
+                category="runtime.mode_changed",
+                message=f"Switched runtime mode to {mode_label}.",
+                payload={"mock_mode": req.mock_mode},
+            )
+        )
+        return _status_payload(runtime, sec)
 
     @app.post("/api/tasks/start", dependencies=[Depends(verify_write_access)])
     def start_task(task_request: TaskRequest) -> dict[str, Any]:

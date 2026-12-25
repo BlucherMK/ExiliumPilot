@@ -354,6 +354,12 @@ export const apiClient = {
       body: JSON.stringify(config),
     }),
 
+  setRuntimeMode: (mockMode: boolean): Promise<EngineStatusPayload> =>
+    apiFetch<EngineStatusPayload>("/api/runtime/mode", {
+      method: "POST",
+      body: JSON.stringify({ mock_mode: mockMode }),
+    }),
+
   startTask: (req: TaskRequest): Promise<TaskActionResponse> =>
     apiFetch<TaskActionResponse>("/api/tasks/start", {
       method: "POST",

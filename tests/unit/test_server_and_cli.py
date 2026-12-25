@@ -755,3 +755,146 @@ def test_server_security_config_rejects_unauthenticated_lan_write() -> None:
         ServerSecurityConfig(host="192.168.1.50", api_token="   ", lan_readonly=False)
     assert ServerSecurityConfig(host="0.0.0.0", lan_readonly=True).lan_readonly is True
     assert ServerSecurityConfig(host="0.0.0.0", api_token="tok123").auth_required is True
+
+
+def test_runtime_mode_hot_switch_respects_busy_and_readonly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import exilium_pilot.server.app as app_module
+    from exilium_pilot.server.app import create_app
+    from exilium_pilot.server.auth import ServerSecurityConfig
+
+    gate = threading.Event()
+    runtime, _, _, _ = _build_test_runtime(tmp_path, task_gate=gate)
+    runtime.assets_root = Path(__file__).resolve().parents[2] / "assets"
+
+    # Stub Win32 controller builder so tests never touch live Windows handles.
+    def _fake_win32_builder(cfg, es, bus):
+        return ScenarioMockController(
+            MockScenario(
+                name="fake_live", initial_state="lobby", states={"lobby": MockState(id="lobby")}
+            ),
+            emergency_stop=es,
+            dry_run=cfg.safety.dry_run,
+            event_bus=bus,
+        )
+
+    monkeypatch.setattr(app_module, "_build_win32_controller", _fake_win32_builder)
+
+    app = create_app(
+        runtime,
+        security=ServerSecurityConfig(host="127.0.0.1"),
+        web_dist_dir=tmp_path / "no_dist",
+    )
+    with TestClient(app) as client:
+        assert client.get("/api/status").json()["mock_mode"] is True
+
+        # Switch mock -> live
+        live_resp = client.post("/api/runtime/mode", json={"mock_mode": False})
+        assert live_resp.status_code == 200
+        assert live_resp.json()["mock_mode"] is False
+        assert runtime.mock_mode is False
+
+        # Idempotent same-mode switch
+        same_resp = client.post("/api/runtime/mode", json={"mock_mode": False})
+        assert same_resp.status_code == 200
+        assert same_resp.json()["mock_mode"] is False
+
+        # Start a blocking task and verify 409 conflict during RUNNING
+        start_resp = client.post(
+            "/api/tasks/start",
+            json={"kind": "supply", "resource_type": "combat_report", "target_runs": 1},
+        )
+        assert start_resp.status_code == 200
+        busy_resp = client.post("/api/runtime/mode", json={"mock_mode": True})
+        assert busy_resp.status_code == 409
+        assert runtime.mock_mode is False
+
+        gate.set()
+        runtime.runner.wait_until_idle(timeout=5.0)
+
+        # Switch live -> mock while idle
+        mock_resp = client.post("/api/runtime/mode", json={"mock_mode": True})
+        assert mock_resp.status_code == 200
+        assert mock_resp.json()["mock_mode"] is True
+        assert any(
+            ev.category == "runtime.mode_changed" for ev in runtime.event_bus.recent(limit=20)
+        )
+
+    # LAN read-only rejects mode switch with 403
+    ro_app = create_app(
+        runtime,
+        security=ServerSecurityConfig(host="0.0.0.0", lan_readonly=True),
+        web_dist_dir=tmp_path / "no_dist",
+    )
+    with TestClient(ro_app) as ro_client:
+        ro_resp = ro_client.post("/api/runtime/mode", json={"mock_mode": False})
+        assert ro_resp.status_code == 403
+
+
+def test_desktop_launcher_starts_server_serves_ui_and_shuts_down_cleanly(tmp_path: Path) -> None:
+    import urllib.request
+
+    from exilium_pilot.desktop import launch_desktop_app
+
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    (dist_dir / "index.html").write_text(
+        "<html><body>ExiliumPilot Desktop</body></html>", encoding="utf-8"
+    )
+
+    observed: dict[str, object] = {}
+
+    def _probe_window(title: str, url: str, width: int, height: int) -> None:
+        observed["title"] = title
+        observed["url"] = url
+        observed["size"] = (width, height)
+        with urllib.request.urlopen(url, timeout=3.0) as html_resp:
+            observed["html_status"] = html_resp.status
+            observed["html_body"] = html_resp.read().decode("utf-8")
+        with urllib.request.urlopen(f"{url}api/status", timeout=3.0) as status_resp:
+            observed["api_status"] = status_resp.status
+            observed["api_payload"] = json.loads(status_resp.read().decode("utf-8"))
+
+    assets_dir = Path(__file__).resolve().parents[2] / "assets"
+    exit_code = launch_desktop_app(
+        mock=True,
+        width=1280,
+        height=800,
+        assets=assets_dir,
+        web_dist=dist_dir,
+        window_runner=_probe_window,
+    )
+    assert exit_code == 0
+    assert observed["size"] == (1280, 800)
+    assert observed["html_status"] == 200
+    assert "ExiliumPilot Desktop" in str(observed["html_body"])
+    assert observed["api_status"] == 200
+    assert isinstance(observed["api_payload"], dict)
+    assert observed["api_payload"]["mock_mode"] is True
+
+
+def test_resolve_app_paths_frozen_and_dev(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from exilium_pilot.desktop import resolve_app_paths
+
+    dev_paths = resolve_app_paths()
+    assert (dev_paths.assets_root / "cn" / "manifest.yaml").is_file()
+
+    fake_exe_dir = tmp_path / "release"
+    fake_internal = fake_exe_dir / "_internal"
+    (fake_exe_dir / "assets").mkdir(parents=True)
+    (fake_internal / "web" / "dist").mkdir(parents=True)
+    (fake_internal / "web" / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
+    (fake_internal / "demo_scenario.yaml").write_text("name: demo\n", encoding="utf-8")
+
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys._MEIPASS", str(fake_internal), raising=False)
+    monkeypatch.setattr("sys.executable", str(fake_exe_dir / "ExiliumPilot.exe"))
+
+    frozen_paths = resolve_app_paths()
+    assert frozen_paths.base_dir == fake_exe_dir.resolve()
+    assert frozen_paths.assets_root == (fake_exe_dir / "assets").resolve()
+    assert frozen_paths.web_dist_dir == (fake_internal / "web" / "dist").resolve()
+    assert frozen_paths.snapshot_dir == (fake_exe_dir / "data" / "snapshots").resolve()
+    assert frozen_paths.demo_scenario == (fake_internal / "demo_scenario.yaml").resolve()

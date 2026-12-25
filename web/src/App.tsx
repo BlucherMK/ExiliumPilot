@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
+  ArrowLeftRight,
   Crosshair,
   KeyRound,
   LayoutDashboard,
@@ -57,6 +58,7 @@ export function App() {
   const stream = useEngineStream();
   const [activeNav, setActiveNav] = useState<NavKey>("dashboard");
   const [stopping, setStopping] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [quickToken, setQuickToken] = useState(stream.token);
 
@@ -65,6 +67,23 @@ export function App() {
   }, [stream.token]);
 
   const isReadonly = stream.status?.security.lan_readonly ?? false;
+  const isBusyTask =
+    stream.status?.task.status === "RUNNING" ||
+    stream.status?.task.status === "STOPPING";
+
+  const handleToggleRuntimeMode = useCallback(async () => {
+    if (!stream.status || isReadonly || isBusyTask || switchingMode) return;
+    setSwitchingMode(true);
+    setBannerError(null);
+    try {
+      await apiClient.setRuntimeMode(!stream.status.mock_mode);
+      await stream.refreshStatus();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "运行模式切换失败");
+    } finally {
+      setSwitchingMode(false);
+    }
+  }, [isBusyTask, isReadonly, stream, switchingMode]);
 
   const handleEmergencyStop = useCallback(async () => {
     if (isReadonly) return;
@@ -128,15 +147,38 @@ export function App() {
 
           <div className="hidden h-5 w-px bg-border-strong sm:block" />
 
-          <span
-            className={`rounded border px-2 py-0.5 font-mono text-[10px] font-bold tracking-wide ${
+          <button
+            type="button"
+            disabled={!stream.status || isReadonly || isBusyTask || switchingMode}
+            onClick={() => void handleToggleRuntimeMode()}
+            title={
+              !stream.status
+                ? "正在连接后端..."
+                : isReadonly
+                  ? "LAN 只读模式下禁止切换模式"
+                  : isBusyTask
+                    ? "任务运行中无法切换模式"
+                    : stream.status.mock_mode
+                      ? "点击切换至实机 PC (Win32) 模式"
+                      : "点击切换至离线演示 (Mock) 模式"
+            }
+            className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[10px] font-bold tracking-wide transition disabled:cursor-not-allowed disabled:opacity-60 ${
               stream.status?.mock_mode
-                ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                : "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                ? "border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                : "border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
             }`}
           >
-            {stream.status ? (stream.status.mock_mode ? "MOCK MODE" : "LIVE WIN32") : "LOADING"}
-          </span>
+            <span>
+              {switchingMode
+                ? "SWITCHING..."
+                : stream.status
+                  ? stream.status.mock_mode
+                    ? "MOCK 演示"
+                    : "LIVE 实机"
+                  : "LOADING"}
+            </span>
+            {stream.status && <ArrowLeftRight className="h-2.5 w-2.5 opacity-80" />}
+          </button>
 
           {stream.status?.safety.dry_run && (
             <span className="rounded border border-cyan-500/50 bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-cyan-300">

@@ -17,10 +17,14 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "typer>=0.12",
     'pywin32>=306; sys_platform == "win32"',
+    "pywebview>=5.3",
 ]
 
 [project.scripts]
 exilium = "exilium_pilot.cli:app"
+
+[project.gui-scripts]
+exilium-app = "exilium_pilot.desktop:main"
 
 [dependency-groups]
 dev = [
@@ -30,6 +34,7 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
     "types-PyYAML",
+    "pyinstaller>=6.10",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -65,5 +70,7 @@ module = [
     "win32process",
     "win32ui",
     "pywintypes",
+    "webview",
+    "webview.*",
 ]
 ignore_missing_imports = true
