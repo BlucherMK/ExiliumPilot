@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -19,6 +19,7 @@ import {
   type EngineStatusPayload,
   type ResourceType,
 } from "../api/client";
+import { StabilitySegmentedBar } from "./TacticalIcons";
 
 interface TaskCenterPanelProps {
   status: EngineStatusPayload | null;
@@ -27,19 +28,26 @@ interface TaskCenterPanelProps {
 
 type TaskTab = "doll_progression" | "supply";
 
+interface EditableGoal extends DollGoal {
+  uid: number;
+}
+
 const RESOURCE_OPTIONS: Array<{ value: ResourceType; label: string }> = [
-  { value: "combat_report", label: "作战报告 (combat_report)" },
-  { value: "sardis_gold", label: "萨狄斯金 (sardis_gold)" },
-  { value: "breakthrough_mat", label: "军备解析 / 突破材料 (breakthrough_mat)" },
-  { value: "attachment", label: "配件 / 武器校准 (attachment)" },
+  { value: "combat_report", label: "作战报告 (经验材料)" },
+  { value: "sardis_gold", label: "萨狄斯金 (通用货币)" },
+  { value: "breakthrough_mat", label: "心智突破材料 (存续痕迹)" },
+  { value: "attachment", label: "武器配件 (校准副本)" },
 ];
 
-const GOAL_BADGE_STYLE: Record<DollGoalStatus, string> = {
-  PENDING: "border-slate-600/60 bg-slate-800/70 text-slate-300",
-  IN_PROGRESS: "border-amber-500/60 bg-amber-500/15 text-amber-300",
-  DONE: "border-emerald-500/60 bg-emerald-500/15 text-emerald-300",
-  SKIPPED: "border-cyan-500/50 bg-cyan-500/15 text-cyan-300",
-  BLOCKED: "border-red-500/60 bg-red-500/15 text-red-300",
+const GOAL_STATUS_META: Record<
+  DollGoalStatus,
+  { label: string; textColor: string; barTone: "orange" | "emerald" | "red" | "cyan" }
+> = {
+  PENDING: { label: "队列等待", textColor: "text-ink-muted", barTone: "cyan" },
+  IN_PROGRESS: { label: "养成进行中", textColor: "text-elmo-orange-bright", barTone: "orange" },
+  DONE: { label: "已达成目标", textColor: "text-status-ok", barTone: "emerald" },
+  SKIPPED: { label: "已按策略跳过", textColor: "text-optical-cyan", barTone: "cyan" },
+  BLOCKED: { label: "触发阻塞", textColor: "text-status-danger", barTone: "red" },
 };
 
 function extractGoalReports(status: EngineStatusPayload | null): DollGoalReport[] {
@@ -62,15 +70,14 @@ export function TaskCenterPanel({
   status,
   onRefreshStatus,
 }: TaskCenterPanelProps) {
+  const nextUidRef = useRef(2);
   const [activeTab, setActiveTab] = useState<TaskTab>("doll_progression");
 
-  // Doll Planner state
-  const [goals, setGoals] = useState<DollGoal[]>([
-    { doll_name: "闪电", target_level: 60, allow_breakthrough: true },
+  const [goals, setGoals] = useState<EditableGoal[]>([
+    { uid: 1, doll_name: "可露凯", target_level: 60, allow_breakthrough: true },
   ]);
   const [batchRuns, setBatchRuns] = useState("3");
 
-  // Supply Farming state
   const [resourceType, setResourceType] =
     useState<ResourceType>("combat_report");
   const [subCategory, setSubCategory] = useState("");
@@ -96,21 +103,22 @@ export function TaskCenterPanel({
     status?.task.status === "RUNNING" || status?.task.status === "STOPPING";
   const goalReports = extractGoalReports(status);
 
-  const updateGoal = (index: number, patch: Partial<DollGoal>) => {
+  const updateGoal = (uid: number, patch: Partial<DollGoal>) => {
     setGoals((prev) =>
-      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item)),
+      prev.map((item) => (item.uid === uid ? { ...item, ...patch } : item)),
     );
   };
 
   const addGoal = () => {
+    const uid = nextUidRef.current++;
     setGoals((prev) => [
       ...prev,
-      { doll_name: "", target_level: 60, allow_breakthrough: true },
+      { uid, doll_name: "", target_level: 60, allow_breakthrough: true },
     ]);
   };
 
-  const removeGoal = (index: number) => {
-    setGoals((prev) => prev.filter((_, idx) => idx !== index));
+  const removeGoal = (uid: number) => {
+    setGoals((prev) => prev.filter((item) => item.uid !== uid));
   };
 
   const moveGoal = (index: number, dir: -1 | 1) => {
@@ -143,7 +151,7 @@ export function TaskCenterPanel({
     }
     const parsedBatch = Number.parseInt(batchRuns, 10);
     if (Number.isNaN(parsedBatch) || parsedBatch < 1 || parsedBatch > 20) {
-      setFeedback({ kind: "error", text: "单批补刷次数必须在 1–20 之间" });
+      setFeedback({ kind: "error", text: "单批补刷次数必须在 1 到 20 之间" });
       return;
     }
 
@@ -156,7 +164,7 @@ export function TaskCenterPanel({
       });
       setFeedback({
         kind: "ok",
-        text: `已启动人形养成队列（共 ${cleanedGoals.length} 个目标）`,
+        text: `已派发整备室养成队列，共 ${cleanedGoals.length} 名人形目标`,
       });
       await onRefreshStatus();
     } catch (err) {
@@ -191,7 +199,7 @@ export function TaskCenterPanel({
     if (!runUntilFloor) {
       const parsedRuns = Number.parseInt(targetRuns, 10);
       if (Number.isNaN(parsedRuns) || parsedRuns < 1) {
-        setFeedback({ kind: "error", text: "目标次数必须 ≥ 1" });
+        setFeedback({ kind: "error", text: "目标刷取次数必须 ≥ 1" });
         return;
       }
       resolvedRuns = parsedRuns;
@@ -210,7 +218,7 @@ export function TaskCenterPanel({
       });
       setFeedback({
         kind: "ok",
-        text: `已启动补给刷本任务 (${resourceType})`,
+        text: `已派发补给作战刷本任务 (${resourceType})`,
       });
       await onRefreshStatus();
     } catch (err) {
@@ -227,55 +235,66 @@ export function TaskCenterPanel({
   };
 
   return (
-    <div className="space-y-5">
-      {/* Dual Tab Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-lg border border-border-subtle bg-bg-panel p-1">
+    <div className="space-y-6">
+      {/* Header + WAI-ARIA Tablist (border-based non-color selection indicator) */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border-subtle">
+        <div
+          role="tablist"
+          aria-label="自动化任务类型"
+          className="flex items-center gap-1"
+        >
           <button
             type="button"
+            role="tab"
+            id="tab-doll-progression"
+            aria-selected={activeTab === "doll_progression"}
             onClick={() => {
               setActiveTab("doll_progression");
               setFeedback(null);
             }}
-            className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-xs font-semibold transition ${
+            className={`elmo-tab inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold tactical-transition ${
               activeTab === "doll_progression"
-                ? "bg-amber-500 text-slate-950"
-                : "text-slate-300 hover:bg-bg-elevated hover:text-slate-100"
+                ? "text-ink-primary"
+                : "text-ink-muted hover:text-ink-secondary"
             }`}
           >
-            <Users className="h-3.5 w-3.5" />
-            人形养成队列 (Doll Planner)
+            <Users className="h-4 w-4 text-elmo-orange" />
+            人形整备队列
           </button>
+
           <button
             type="button"
+            role="tab"
+            id="tab-supply-farming"
+            aria-selected={activeTab === "supply"}
             onClick={() => {
               setActiveTab("supply");
               setFeedback(null);
             }}
-            className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-xs font-semibold transition ${
+            className={`elmo-tab inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold tactical-transition ${
               activeTab === "supply"
-                ? "bg-amber-500 text-slate-950"
-                : "text-slate-300 hover:bg-bg-elevated hover:text-slate-100"
+                ? "text-ink-primary"
+                : "text-ink-muted hover:text-ink-secondary"
             }`}
           >
-            <Package className="h-3.5 w-3.5" />
-            独立补给刷本 (Supply Farming)
+            <Package className="h-4 w-4 text-elmo-orange" />
+            独立补给作战
           </button>
         </div>
 
         {isRunning && (
-          <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 font-mono text-xs text-emerald-300">
-            ENGINE {status?.task.status}: {status?.task.current_task ?? "active"}
-          </span>
+          <p className="pb-2.5 font-mono text-[13px] text-status-ok">
+            执行中：{status?.task.current_task ?? "active"}
+          </p>
         )}
       </div>
 
       {feedback && (
         <div
-          className={`rounded-lg border px-4 py-2.5 text-xs ${
+          className={`border-l-4 px-4 py-2.5 text-sm ${
             feedback.kind === "ok"
-              ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300"
-              : "border-red-500/50 bg-red-950/40 text-red-300"
+              ? "border-status-ok bg-status-ok/10 text-emerald-200"
+              : "border-status-danger bg-status-danger/12 text-red-200"
           }`}
         >
           {feedback.text}
@@ -283,55 +302,59 @@ export function TaskCenterPanel({
       )}
 
       {activeTab === "doll_progression" ? (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-doll-progression"
+          className="grid grid-cols-1 gap-6 xl:grid-cols-12"
+        >
           <form
             onSubmit={(e) => void handleStartDollProgression(e)}
-            className="space-y-4 rounded-lg border border-border-subtle bg-bg-panel p-5 xl:col-span-2"
+            className="border border-border-subtle bg-bg-panel xl:col-span-7"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-100">
-                养成目标队列
+            <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
+              <h2 className="text-base font-semibold text-ink-primary">
+                整备室目标队列
               </h2>
               <button
                 type="button"
                 disabled={isReadonly}
                 onClick={addGoal}
-                className="inline-flex items-center gap-1.5 rounded border border-border-strong bg-bg-elevated px-3 py-1.5 text-xs text-slate-200 transition hover:border-amber-500/50 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+                className="chamfer-sm inline-flex items-center gap-1.5 border border-border-strong bg-bg-elevated px-3.5 py-1.5 text-[13px] font-medium text-ink-primary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-4 w-4" />
                 添加人形
               </button>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="divide-y divide-border-subtle">
               {goals.length === 0 ? (
-                <div className="rounded border border-dashed border-border-strong px-4 py-8 text-center text-xs text-slate-500">
-                  队列为空，点击「添加人形」加入养成目标。
+                <div className="px-5 py-10 text-center text-sm text-ink-muted">
+                  队列为空，点击「添加人形」设定自动升级与突破目标。
                 </div>
               ) : (
                 goals.map((goal, idx) => (
                   <div
-                    key={idx}
-                    className="grid grid-cols-1 items-center gap-3 rounded-md border border-border-subtle bg-bg-base/70 p-3 sm:grid-cols-12"
+                    key={goal.uid}
+                    className="grid grid-cols-1 items-center gap-3 px-5 py-3.5 sm:grid-cols-12"
                   >
-                    <div className="flex items-center gap-2 sm:col-span-5">
-                      <span className="w-6 shrink-0 text-center font-mono text-xs text-slate-500 tabular-nums">
-                        #{idx + 1}
+                    <div className="flex items-center gap-3 sm:col-span-5">
+                      <span className="w-6 shrink-0 font-mono text-[13px] text-ink-muted tabular-nums">
+                        {idx + 1}.
                       </span>
                       <input
                         type="text"
-                        placeholder="人形名称（如：闪电）"
+                        placeholder="人形名称（如：可露凯）"
                         value={goal.doll_name}
                         disabled={isReadonly}
                         onChange={(e) =>
-                          updateGoal(idx, { doll_name: e.target.value })
+                          updateGoal(goal.uid, { doll_name: e.target.value })
                         }
-                        className="w-full rounded border border-border-strong bg-bg-panel px-2.5 py-1.5 text-xs text-slate-100 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                        className="w-full border border-border-strong bg-bg-recessed px-3 py-1.5 text-sm text-ink-primary placeholder:text-ink-muted focus:border-elmo-orange focus:outline-none disabled:opacity-50"
                       />
                     </div>
 
-                    <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-3">
-                      <span className="shrink-0 text-slate-400">目标 Lv</span>
+                    <label className="flex items-center gap-2 text-[13px] text-ink-secondary sm:col-span-3">
+                      <span className="shrink-0">目标 Lv</span>
                       <input
                         type="number"
                         min={1}
@@ -339,54 +362,57 @@ export function TaskCenterPanel({
                         value={goal.target_level}
                         disabled={isReadonly}
                         onChange={(e) =>
-                          updateGoal(idx, {
-                            target_level: Number.parseInt(e.target.value, 10) || 1,
+                          updateGoal(goal.uid, {
+                            target_level:
+                              Number.parseInt(e.target.value, 10) || 1,
                           })
                         }
-                        className="w-full rounded border border-border-strong bg-bg-panel px-2 py-1.5 font-mono text-xs text-amber-300 tabular-nums focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                        className="w-full border border-border-strong bg-bg-recessed px-2.5 py-1.5 font-mono text-sm tabular-nums text-elmo-orange-bright focus:border-elmo-orange focus:outline-none disabled:opacity-50"
                       />
                     </label>
 
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 sm:col-span-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-ink-secondary sm:col-span-2">
                       <input
                         type="checkbox"
                         checked={goal.allow_breakthrough}
                         disabled={isReadonly}
                         onChange={(e) =>
-                          updateGoal(idx, { allow_breakthrough: e.target.checked })
+                          updateGoal(goal.uid, {
+                            allow_breakthrough: e.target.checked,
+                          })
                         }
-                        className="h-3.5 w-3.5 accent-amber-500"
+                        className="h-4 w-4 accent-elmo-orange"
                       />
-                      允许突破
+                      自动突破
                     </label>
 
-                    <div className="flex items-center justify-end gap-1 sm:col-span-2">
+                    <div className="flex items-center justify-end gap-1.5 sm:col-span-2 sm:gap-1">
                       <button
                         type="button"
-                        aria-label="上移"
+                        aria-label="上移优先级"
                         disabled={isReadonly || idx === 0}
                         onClick={() => moveGoal(idx, -1)}
-                        className="rounded border border-border-subtle bg-bg-panel p-1.5 text-slate-400 hover:text-slate-100 disabled:opacity-30"
+                        className="inline-flex h-10 w-10 items-center justify-center border border-border-subtle bg-bg-recessed text-ink-secondary tactical-transition hover:border-border-strong hover:text-ink-primary sm:h-8 sm:w-8 disabled:opacity-30"
                       >
-                        <ArrowUp className="h-3.5 w-3.5" />
+                        <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       </button>
                       <button
                         type="button"
-                        aria-label="下移"
+                        aria-label="下移优先级"
                         disabled={isReadonly || idx === goals.length - 1}
                         onClick={() => moveGoal(idx, 1)}
-                        className="rounded border border-border-subtle bg-bg-panel p-1.5 text-slate-400 hover:text-slate-100 disabled:opacity-30"
+                        className="inline-flex h-10 w-10 items-center justify-center border border-border-subtle bg-bg-recessed text-ink-secondary tactical-transition hover:border-border-strong hover:text-ink-primary sm:h-8 sm:w-8 disabled:opacity-30"
                       >
-                        <ArrowDown className="h-3.5 w-3.5" />
+                        <ArrowDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       </button>
                       <button
                         type="button"
-                        aria-label="移除"
+                        aria-label="移除目标"
                         disabled={isReadonly}
-                        onClick={() => removeGoal(idx)}
-                        className="rounded border border-red-500/30 bg-red-950/30 p-1.5 text-red-400 hover:bg-red-900/40 disabled:opacity-30"
+                        onClick={() => removeGoal(goal.uid)}
+                        className="inline-flex h-10 w-10 items-center justify-center border border-status-danger/35 bg-status-danger/10 text-status-danger tactical-transition hover:bg-status-danger/20 sm:h-8 sm:w-8 disabled:opacity-30"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -394,9 +420,9 @@ export function TaskCenterPanel({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle pt-4">
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300">
-                <span>单批补刷次数 (batch_runs)</span>
+            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle bg-bg-recessed px-5 py-4">
+              <label className="inline-flex items-center gap-2.5 text-[13px] text-ink-secondary">
+                <span>单轮材料缺口补刷次数</span>
                 <input
                   type="number"
                   min={1}
@@ -404,40 +430,67 @@ export function TaskCenterPanel({
                   value={batchRuns}
                   disabled={isReadonly}
                   onChange={(e) => setBatchRuns(e.target.value)}
-                  className="w-20 rounded border border-border-strong bg-bg-base px-2.5 py-1.5 font-mono text-xs text-slate-100 tabular-nums focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                  className="w-20 border border-border-strong bg-bg-panel px-2.5 py-1.5 font-mono text-sm tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:opacity-50"
                 />
               </label>
 
               <button
                 type="submit"
-                disabled={isReadonly || isRunning || submitting || goals.length === 0}
-                className="inline-flex items-center gap-2 rounded bg-amber-500 px-5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={
+                  isReadonly || isRunning || submitting || goals.length === 0
+                }
+                className="chamfer-btn inline-flex items-center gap-2 bg-elmo-orange px-6 py-2.5 text-sm font-semibold text-bg-base tactical-transition hover:bg-elmo-orange-bright disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Play className="h-3.5 w-3.5" />
-                {submitting ? "启动中..." : "启动养成队列"}
+                <Play className="h-4 w-4" />
+                {submitting ? "正在派发..." : "启动整备养成"}
               </button>
             </div>
           </form>
 
-          {/* Live Goal Progress */}
-          <aside className="rounded-lg border border-border-subtle bg-bg-panel p-5">
-            <div className="mb-3 flex items-center gap-2">
-              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-              <h3 className="text-sm font-semibold text-slate-100">
-                队列执行进度
-              </h3>
+          {/* Stability-Index Inspired Segmented Progress Panel */}
+          <aside className="border border-border-subtle bg-bg-panel xl:col-span-5">
+            <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-status-ok" />
+                <h2 className="text-base font-semibold text-ink-primary">
+                  队列养成进度
+                </h2>
+              </div>
+              <span className="font-mono text-[13px] text-ink-muted tabular-nums">
+                {goalReports.length} 项记录
+              </span>
             </div>
+
             {goalReports.length === 0 ? (
-              <p className="rounded border border-dashed border-border-subtle px-3 py-6 text-center text-xs text-slate-500">
-                暂无养成结果。启动任务后此处展示各人形状态与等级进度。
+              <p className="px-5 py-12 text-center text-sm text-ink-muted">
+                尚未启动队列。执行后此处以分节稳态条实时汇报每位人形等级与补刷轮次。
               </p>
             ) : (
-              <ul className="space-y-2.5">
+              <ul className="divide-y divide-border-subtle">
                 {goalReports.map((report, idx) => {
+                  const rawMeta =
+                    GOAL_STATUS_META[report.status] ?? GOAL_STATUS_META.PENDING;
+                  const meta =
+                    report.status === "IN_PROGRESS" && !isRunning
+                      ? status?.task.last_result?.outcome === "EMERGENCY_STOP" ||
+                        status?.task.last_result?.outcome === "FAILED" ||
+                        status?.task.last_result?.outcome ===
+                          "HARD_GUARDRAIL_COLLAPSE_PIECES"
+                        ? {
+                            label: "已中止",
+                            textColor: "text-status-danger",
+                            barTone: "red" as const,
+                          }
+                        : {
+                            label: "已中断",
+                            textColor: "text-ink-secondary",
+                            barTone: "cyan" as const,
+                          }
+                      : rawMeta;
                   const pct =
                     report.status === "DONE"
                       ? 100
-                      : report.target_level > 0 && report.current_level !== null
+                      : report.target_level > 0 && report.current_level != null
                         ? Math.min(
                             100,
                             Math.max(
@@ -452,40 +505,38 @@ export function TaskCenterPanel({
                   return (
                     <li
                       key={`${report.doll_name}-${idx}`}
-                      className="rounded border border-border-subtle bg-bg-base/70 p-3 text-xs"
+                      className="space-y-2.5 px-5 py-4"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-100">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className="text-sm font-semibold text-ink-primary">
                           {report.doll_name}
                         </span>
                         <span
-                          className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold ${GOAL_BADGE_STYLE[report.status] ?? GOAL_BADGE_STYLE.PENDING}`}
+                          className={`text-[13px] font-semibold ${meta.textColor}`}
                         >
-                          {report.status}
+                          {meta.label}
                         </span>
                       </div>
-                      <div className="mt-1.5 flex items-center gap-3 font-mono text-[11px] text-slate-400 tabular-nums">
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[13px] tabular-nums text-ink-secondary">
                         <span>
-                          Lv {report.current_level ?? "?"} /{" "}
-                          {report.level_cap ?? "?"}
+                          Lv.{report.current_level ?? "?"} /{" "}
+                          {report.level_cap ?? "?"} → Lv.{report.target_level}
                         </span>
-                        <span>目标 Lv {report.target_level}</span>
-                        <span>补刷 {report.farm_cycles} 轮</span>
+                        <span className="text-ink-muted">
+                          补刷 {report.farm_cycles} 轮 · {pct}%
+                        </span>
                       </div>
-                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          className={`h-full transition-all ${
-                            report.status === "DONE"
-                              ? "bg-emerald-500"
-                              : report.status === "BLOCKED"
-                                ? "bg-red-500"
-                                : "bg-amber-500"
-                          }`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
+
+                      <StabilitySegmentedBar
+                        percent={pct}
+                        tone={meta.barTone}
+                        segments={12}
+                        label={`${report.doll_name} 养成进度`}
+                      />
+
                       {report.reason && (
-                        <p className="mt-1 text-[11px] text-slate-400">
+                        <p className="font-mono text-[13px] text-ink-muted">
                           {report.reason}
                         </p>
                       )}
@@ -498,23 +549,29 @@ export function TaskCenterPanel({
         </div>
       ) : (
         <form
+          role="tabpanel"
+          aria-labelledby="tab-supply-farming"
           onSubmit={(e) => void handleStartSupply(e)}
-          className="max-w-3xl space-y-5 rounded-lg border border-border-subtle bg-bg-panel p-5"
+          className="max-w-3xl border border-border-subtle bg-bg-panel"
         >
-          <h2 className="text-sm font-semibold text-slate-100">
-            独立补给本参数配置
-          </h2>
+          <div className="border-b border-border-subtle px-5 py-3.5">
+            <h2 className="text-base font-semibold text-ink-primary">
+              独立补给作战参数
+            </h2>
+          </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-5 p-5 md:grid-cols-2">
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">
-                资源类型 (resource_type)
+              <span className="text-[13px] font-medium text-ink-secondary">
+                目标物资类型
               </span>
               <select
                 value={resourceType}
                 disabled={isReadonly}
-                onChange={(e) => setResourceType(e.target.value as ResourceType)}
-                className="w-full rounded border border-border-strong bg-bg-base px-3 py-2 text-xs text-slate-100 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                onChange={(e) =>
+                  setResourceType(e.target.value as ResourceType)
+                }
+                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 text-sm text-ink-primary focus:border-elmo-orange focus:outline-none disabled:opacity-50"
               >
                 {RESOURCE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -525,36 +582,36 @@ export function TaskCenterPanel({
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">
-                子分类 (sub_category，可选)
+              <span className="text-[13px] font-medium text-ink-secondary">
+                子分类标记（可选）
               </span>
               <input
                 type="text"
-                placeholder="留空表示默认"
+                placeholder="留空沿用当前默认本"
                 value={subCategory}
                 disabled={isReadonly}
                 onChange={(e) => setSubCategory(e.target.value)}
-                className="w-full rounded border border-border-strong bg-bg-base px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 text-sm text-ink-primary placeholder:text-ink-muted focus:border-elmo-orange focus:outline-none disabled:opacity-50"
               />
-              <span className="block text-[11px] text-slate-500">
+              <span className="block text-[13px] text-ink-muted">
                 V1 仅记录参数并沿用游戏当前选中档位，精细切档见 V1.1
               </span>
             </label>
 
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-slate-300">
-                关卡阶数 (stage_tier)
+              <span className="block text-[13px] font-medium text-ink-secondary">
+                关卡难度档位
               </span>
-              <div className="flex items-center gap-3">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
+              <div className="flex items-center gap-3 pt-1">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink-primary">
                   <input
                     type="checkbox"
                     checked={useHighestTier}
                     disabled={isReadonly}
                     onChange={(e) => setUseHighestTier(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-amber-500"
+                    className="h-4 w-4 accent-elmo-orange"
                   />
-                  最高阶 (highest)
+                  最高已解锁档位
                 </label>
                 {!useHighestTier && (
                   <input
@@ -563,18 +620,18 @@ export function TaskCenterPanel({
                     value={customTier}
                     disabled={isReadonly}
                     onChange={(e) => setCustomTier(e.target.value)}
-                    className="w-24 rounded border border-border-strong bg-bg-base px-2.5 py-1.5 font-mono text-xs text-slate-100 tabular-nums focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                    className="w-24 border border-border-strong bg-bg-recessed px-2.5 py-1.5 font-mono text-sm tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:opacity-50"
                   />
                 )}
               </div>
-              <span className="block text-[11px] text-slate-500">
+              <span className="block text-[13px] text-ink-muted">
                 V1 仅记录参数并沿用游戏当前选中档位，精细切档见 V1.1
               </span>
             </div>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">
-                执行方式 (run_mode)
+              <span className="text-[13px] font-medium text-ink-secondary">
+                通关执行策略
               </span>
               <select
                 value={runMode}
@@ -584,33 +641,35 @@ export function TaskCenterPanel({
                     e.target.value as "sweep_preferred" | "auto_battle_only",
                   )
                 }
-                className="w-full rounded border border-border-strong bg-bg-base px-3 py-2 text-xs text-slate-100 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 text-sm text-ink-primary focus:border-elmo-orange focus:outline-none disabled:opacity-50"
               >
-                <option value="sweep_preferred">优先扫荡 (sweep_preferred)</option>
-                <option value="auto_battle_only">仅自律战斗 (auto_battle_only)</option>
+                <option value="sweep_preferred">优先扫荡 / 自律一键完成</option>
+                <option value="auto_battle_only">进入实战托管内置 AUTO</option>
               </select>
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">
-                入口模式 (entry_mode)
+              <span className="text-[13px] font-medium text-ink-secondary">
+                导航入口方式
               </span>
               <select
                 value={entryMode}
                 disabled={isReadonly}
                 onChange={(e) =>
-                  setEntryMode(e.target.value as "supply_hub" | "source_jump")
+                  setEntryMode(
+                    e.target.value as "supply_hub" | "source_jump",
+                  )
                 }
-                className="w-full rounded border border-border-strong bg-bg-base px-3 py-2 text-xs text-slate-100 focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 text-sm text-ink-primary focus:border-elmo-orange focus:outline-none disabled:opacity-50"
               >
-                <option value="supply_hub">模拟作战入口 (supply_hub)</option>
-                <option value="source_jump">来源跳转 (source_jump)</option>
+                <option value="supply_hub">从主大厅自动路由至补给本</option>
+                <option value="source_jump">已在目标关卡页直接开刷</option>
               </select>
             </label>
 
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-slate-300">
-                目标次数 (target_runs)
+              <span className="block text-[13px] font-medium text-ink-secondary">
+                目标刷取次数
               </span>
               <div className="flex items-center gap-3">
                 <input
@@ -619,30 +678,30 @@ export function TaskCenterPanel({
                   value={targetRuns}
                   disabled={isReadonly || runUntilFloor}
                   onChange={(e) => setTargetRuns(e.target.value)}
-                  className="w-24 rounded border border-border-strong bg-bg-base px-2.5 py-1.5 font-mono text-xs text-slate-100 tabular-nums focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                  className="w-24 border border-border-strong bg-bg-recessed px-2.5 py-1.5 font-mono text-sm tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:opacity-50"
                 />
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink-primary">
                   <input
                     type="checkbox"
                     checked={runUntilFloor}
                     disabled={isReadonly}
                     onChange={(e) => setRunUntilFloor(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-amber-500"
+                    className="h-4 w-4 accent-elmo-orange"
                   />
-                  刷至体力底线
+                  刷至体力底线自动停机
                 </label>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-end border-t border-border-subtle pt-4">
+          <div className="flex items-center justify-end border-t border-border-subtle bg-bg-recessed px-5 py-4">
             <button
               type="submit"
               disabled={isReadonly || isRunning || submitting}
-              className="inline-flex items-center gap-2 rounded bg-amber-500 px-5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+              className="chamfer-btn inline-flex items-center gap-2 bg-elmo-orange px-6 py-2.5 text-sm font-semibold text-bg-base tactical-transition hover:bg-elmo-orange-bright disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Play className="h-3.5 w-3.5" />
-              {submitting ? "启动中..." : "启动补给刷本"}
+              <Play className="h-4 w-4" />
+              {submitting ? "正在派发..." : "启动补给作战"}
             </button>
           </div>
         </form>

@@ -1,18 +1,37 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg-base: #0c0f14;
-  --color-bg-panel: #141923;
-  --color-bg-elevated: #1a2130;
-  --color-border-subtle: #1e2633;
-  --color-border-strong: #2c3749;
-  --color-accent-amber: #f59e0b;
-  --color-accent-gold: #fbbf24;
-  --color-status-ok: #10b981;
+  /* GF2 Exilium / Elmo Tactical Industrial Palette */
+  --color-bg-base: #0e1013;
+  --color-bg-panel: #16191e;
+  --color-bg-elevated: #1e2229;
+  --color-bg-recessed: #111418;
+  --color-border-subtle: #272d36;
+  --color-border-strong: #394250;
+
+  --color-elmo-orange: #f26c1d;
+  --color-elmo-orange-bright: #ff8533;
+  --color-elmo-orange-dim: #c24f0c;
+  --color-optical-cyan: #2ed3ea;
+  --color-status-ok: #2cc98e;
   --color-status-danger: #ef4444;
-  --color-status-info: #06b6d4;
-  --font-sans: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --color-status-warn: #f59e0b;
+
+  --color-ink-primary: #f1f3f5;
+  --color-ink-secondary: #b4bcc8;
+  --color-ink-muted: #8b95a5;
+
+  /* 2-font discipline: crisp UI sans + tabular technical monospace */
+  --font-sans: "HarmonyOS Sans SC", "MiSans", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  accent-color: var(--color-elmo-orange);
+  --scrollbar-thumb: #4b5563;
+  --scrollbar-track: #111418;
+  --ease-tactical: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
@@ -22,33 +41,136 @@
     height: 100%;
   }
 
+  html {
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    scrollbar-width: thin;
+  }
+
   body {
     background-color: var(--color-bg-base);
     background-image:
-      linear-gradient(rgba(30, 38, 51, 0.22) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(30, 38, 51, 0.22) 1px, transparent 1px);
-    background-size: 40px 40px;
+      linear-gradient(rgba(45, 53, 66, 0.24) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(45, 53, 66, 0.24) 1px, transparent 1px);
+    background-size: 48px 48px;
     font-family: var(--font-sans);
-    color: #e2e8f0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-ink-primary);
   }
 
-  /* Tactical slim scrollbars */
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  /* Accessible focus reticle */
+  :focus-visible {
+    outline: 2px solid var(--color-elmo-orange);
+    outline-offset: 2px;
   }
-  ::-webkit-scrollbar-track {
-    background: #0c0f14;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: #243044;
-    border-radius: 4px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #33435e;
+
+  /* Legacy scrollbar fallback strictly gated per Modern Web Guidance */
+  @supports not (scrollbar-color: auto) {
+    html,
+    * {
+      scrollbar-width: auto;
+    }
+
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: var(--scrollbar-track);
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+    }
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* GF2 45-degree chamfered industrial geometry */
+.chamfer-panel {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 14px) 0,
+    100% 14px,
+    100% 100%,
+    14px 100%,
+    0 calc(100% - 14px)
+  );
+}
+
+.chamfer-btn {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 9px) 0,
+    100% 9px,
+    100% 100%,
+    9px 100%,
+    0 calc(100% - 9px)
+  );
+}
+
+.chamfer-sm {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 6px) 0,
+    100% 6px,
+    100% 100%,
+    6px 100%,
+    0 calc(100% - 6px)
+  );
+}
+
+/* Restrained GF2 industrial hazard stripe for hard safety locks & F10 stop only */
+.hazard-stripe {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(239, 68, 68, 0.34) 0,
+    rgba(239, 68, 68, 0.34) 6px,
+    rgba(24, 16, 18, 0.5) 6px,
+    rgba(24, 16, 18, 0.5) 12px
+  );
+}
+
+.hazard-stripe-orange {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(242, 108, 29, 0.28) 0,
+    rgba(242, 108, 29, 0.28) 6px,
+    rgba(14, 16, 19, 0.45) 6px,
+    rgba(14, 16, 19, 0.45) 12px
+  );
+}
+
+/* Explicit-property brisk tactical transitions (never transition: all) */
+.tactical-transition {
+  transition-property: color, background-color, border-color, opacity, transform;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-tactical);
+}
+
+/* WAI-ARIA tablist active indicator (border-based for forced-colors compatibility) */
+.elmo-tab {
+  position: relative;
+}
+
+.elmo-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  border-block-end: 3px solid var(--color-elmo-orange);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

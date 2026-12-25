@@ -21,6 +21,7 @@ import {
   type TemplateSaveResponse,
   type WsFrameData,
 } from "../api/client";
+import { ReticleCorners } from "./TacticalIcons";
 
 const CANONICAL_W = 1920;
 const CANONICAL_H = 1080;
@@ -37,12 +38,12 @@ function clamp(val: number, min: number, max: number): number {
 }
 
 function annotationColor(ann: DebugAnnotation): string {
-  if (ann.kind === "click") return "#f59e0b";
-  if (ann.kind === "roi") return "#06b6d4";
-  return ann.matched ? "#10b981" : "#ef4444";
+  if (ann.kind === "click") return "#f26c1d";
+  if (ann.kind === "roi") return "#2ed3ea";
+  return ann.matched ? "#2cc98e" : "#ef4444";
 }
 
-function drawRoundedLabel(
+function drawTacticalTag(
   ctx: CanvasRenderingContext2D,
   text: string,
   x: number,
@@ -50,13 +51,13 @@ function drawRoundedLabel(
   color: string,
 ) {
   ctx.font = 'bold 18px "Cascadia Code", Consolas, monospace';
-  const paddingX = 8;
-  const height = 26;
+  const paddingX = 10;
+  const height = 28;
   const width = ctx.measureText(text).width + paddingX * 2;
   const lx = clamp(x, 0, CANONICAL_W - width);
   const ly = y - height >= 0 ? y - height : y + 2;
 
-  ctx.fillStyle = "rgba(12, 15, 20, 0.88)";
+  ctx.fillStyle = "rgba(14, 16, 19, 0.92)";
   ctx.fillRect(lx, ly, width, height);
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.5;
@@ -74,15 +75,18 @@ export function VisionStudioPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const loadedImageRef = useRef<HTMLImageElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const loadTokenRef = useRef(0);
 
   const [frameSource, setFrameSource] = useState<FrameSource>("none");
   const [imageB64, setImageB64] = useState<string | null>(null);
-  const [pageId, setPageId] = useState<string>("—");
+  const [pageId, setPageId] = useState<string>("未检测");
   const [confidence, setConfidence] = useState<number | null>(null);
   const [annotations, setAnnotations] = useState<DebugAnnotation[]>([]);
   const [showAnnotations, setShowAnnotations] = useState(true);
   const [selection, setSelection] = useState<Rect | null>(null);
-  const [cursorPt, setCursorPt] = useState<{ x: number; y: number } | null>(null);
+  const [cursorPt, setCursorPt] = useState<{ x: number; y: number } | null>(
+    null,
+  );
 
   const [templateName, setTemplateName] = useState("buttons/start_battle");
   const [threshold, setThreshold] = useState(0.82);
@@ -98,6 +102,8 @@ export function VisionStudioPanel({
   } | null>(null);
 
   const isReadonly = status?.security.lan_readonly ?? false;
+  const isBusyTask =
+    status?.task.status === "RUNNING" || status?.task.status === "STOPPING";
 
   const redraw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -106,12 +112,12 @@ export function VisionStudioPanel({
     if (!ctx) return;
 
     ctx.clearRect(0, 0, CANONICAL_W, CANONICAL_H);
-    ctx.fillStyle = "#0c0f14";
+    ctx.fillStyle = "#0e1013";
     ctx.fillRect(0, 0, CANONICAL_W, CANONICAL_H);
 
-    // Subtle 1920x1080 tactical calibration grid when empty
+    // GF2 optical calibration bench grid when no frame is loaded
     if (!loadedImageRef.current) {
-      ctx.strokeStyle = "rgba(44, 55, 73, 0.45)";
+      ctx.strokeStyle = "rgba(57, 66, 80, 0.42)";
       ctx.lineWidth = 1;
       for (let x = 0; x <= CANONICAL_W; x += 120) {
         ctx.beginPath();
@@ -125,14 +131,31 @@ export function VisionStudioPanel({
         ctx.lineTo(CANONICAL_W, y);
         ctx.stroke();
       }
-      ctx.fillStyle = "#64748b";
-      ctx.font = '28px "Cascadia Code", Consolas, monospace';
+
+      // Optical center reticle
+      const cx = CANONICAL_W / 2;
+      const cy = CANONICAL_H / 2;
+      ctx.strokeStyle = "rgba(242, 108, 29, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 48, cy);
+      ctx.lineTo(cx - 14, cy);
+      ctx.moveTo(cx + 14, cy);
+      ctx.lineTo(cx + 48, cy);
+      ctx.moveTo(cx, cy - 48);
+      ctx.lineTo(cx, cy - 14);
+      ctx.moveTo(cx, cy + 14);
+      ctx.lineTo(cx, cy + 48);
+      ctx.stroke();
+
+      ctx.fillStyle = "#b4bcc8";
+      ctx.font = '26px "Segoe UI", "Microsoft YaHei", sans-serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(
-        "点击「Capture Live Frame」抓帧或「Upload Offline PNG」加载本地截图 (1920×1080)",
-        CANONICAL_W / 2,
-        CANONICAL_H / 2,
+        "点击「抓取实机画面」或「导入离线截图」开始 1920×1080 光学标定",
+        cx,
+        cy + 92,
       );
       ctx.textAlign = "left";
       return;
@@ -140,13 +163,12 @@ export function VisionStudioPanel({
 
     ctx.drawImage(loadedImageRef.current, 0, 0, CANONICAL_W, CANONICAL_H);
 
-    // Debug annotations overlay
     if (showAnnotations && annotations.length > 0) {
       for (const ann of annotations) {
         const color = annotationColor(ann);
         if (ann.roi) {
           ctx.save();
-          ctx.strokeStyle = "#06b6d4";
+          ctx.strokeStyle = "#2ed3ea";
           ctx.lineWidth = 2;
           ctx.setLineDash([8, 6]);
           ctx.strokeRect(ann.roi.x, ann.roi.y, ann.roi.w, ann.roi.h);
@@ -158,7 +180,7 @@ export function VisionStudioPanel({
           ctx.strokeRect(ann.box.x, ann.box.y, ann.box.w, ann.box.h);
           const scoreTag =
             ann.score !== null ? ` ${(ann.score * 100).toFixed(1)}%` : "";
-          drawRoundedLabel(
+          drawTacticalTag(
             ctx,
             `${ann.label}${scoreTag}`,
             ann.box.x,
@@ -169,18 +191,16 @@ export function VisionStudioPanel({
       }
     }
 
-    // Active ROI drag selection
     if (selection) {
       ctx.save();
-      ctx.fillStyle = "rgba(245, 158, 11, 0.14)";
+      ctx.fillStyle = "rgba(242, 108, 29, 0.16)";
       ctx.fillRect(selection.x, selection.y, selection.w, selection.h);
-      ctx.strokeStyle = "#fbbf24";
+      ctx.strokeStyle = "#f26c1d";
       ctx.lineWidth = 3;
       ctx.strokeRect(selection.x, selection.y, selection.w, selection.h);
 
-      // Corner ticks
-      const tick = 14;
-      ctx.strokeStyle = "#f59e0b";
+      const tick = 16;
+      ctx.strokeStyle = "#ff8533";
       ctx.lineWidth = 5;
       const x1 = selection.x;
       const y1 = selection.y;
@@ -201,12 +221,12 @@ export function VisionStudioPanel({
       ctx.lineTo(x2, y2 - tick);
       ctx.stroke();
 
-      drawRoundedLabel(
+      drawTacticalTag(
         ctx,
         `ROI [${selection.x}, ${selection.y}, ${selection.w}, ${selection.h}]`,
         selection.x,
         selection.y,
-        "#fbbf24",
+        "#ff8533",
       );
       ctx.restore();
     }
@@ -217,15 +237,24 @@ export function VisionStudioPanel({
   }, [redraw]);
 
   const loadDataUrl = useCallback(
-    (dataUrl: string, rawB64: string, source: FrameSource) => {
+    (
+      dataUrl: string,
+      rawB64: string,
+      source: FrameSource,
+      onLoaded?: () => void,
+    ) => {
+      const token = ++loadTokenRef.current;
       const img = new Image();
       img.onload = () => {
+        if (token !== loadTokenRef.current) return;
         loadedImageRef.current = img;
         setImageB64(rawB64);
         setFrameSource(source);
+        onLoaded?.();
         redraw();
       };
       img.onerror = () => {
+        if (token !== loadTokenRef.current) return;
         setMessage({ kind: "error", text: "无法解码图像数据" });
       };
       img.src = dataUrl;
@@ -234,23 +263,32 @@ export function VisionStudioPanel({
   );
 
   const handleCapture = async () => {
+    if (isBusyTask) {
+      setMessage({
+        kind: "error",
+        text: "任务运行中已暂停主动抓帧以避免与 OCR 管线争用，可先停止任务或点击「载入实时流帧」",
+      });
+      return;
+    }
     setCapturing(true);
     setMessage(null);
     setSavedResult(null);
     try {
       const res = await apiClient.captureVision();
-      setPageId(res.page_id);
-      setConfidence(res.confidence);
-      setAnnotations(res.annotations);
       loadDataUrl(
         `data:image/png;base64,${res.raw_image_b64}`,
         res.raw_image_b64,
         "capture",
+        () => {
+          setPageId(res.page_id);
+          setConfidence(res.confidence);
+          setAnnotations(res.annotations);
+          setMessage({
+            kind: "ok",
+            text: `已抓取 1920×1080 画面，当前识别页 ${res.page_id}（${res.annotations.length} 条视觉标注）`,
+          });
+        },
       );
-      setMessage({
-        kind: "ok",
-        text: `已抓取 1920×1080 帧 · 识别页: ${res.page_id} (${res.annotations.length} 条标注)`,
-      });
     } catch (err) {
       const msg =
         err instanceof ApiError
@@ -266,18 +304,21 @@ export function VisionStudioPanel({
 
   const handleUseStreamFrame = () => {
     if (!latestFrame) return;
-    setPageId(latestFrame.page_id);
-    setConfidence(null);
-    setAnnotations([]);
+    setSavedResult(null);
     loadDataUrl(
       `data:image/jpeg;base64,${latestFrame.image_b64}`,
       latestFrame.image_b64,
       "stream",
+      () => {
+        setPageId(latestFrame.page_id);
+        setConfidence(null);
+        setAnnotations([]);
+        setMessage({
+          kind: "ok",
+          text: `已载入实时流帧 (${latestFrame.page_id})，精准采图建议使用「抓取实机画面」获取无损 PNG`,
+        });
+      },
     );
-    setMessage({
-      kind: "ok",
-      text: `已加载最新实时流帧 (${latestFrame.page_id})；精准切图建议使用「Capture Live Frame」获取无标注原图`,
-    });
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -288,12 +329,13 @@ export function VisionStudioPanel({
       const result = String(reader.result ?? "");
       const commaIdx = result.indexOf(",");
       const b64 = commaIdx >= 0 ? result.slice(commaIdx + 1) : result;
-      setPageId("OFFLINE");
-      setConfidence(null);
-      setAnnotations([]);
       setSavedResult(null);
-      loadDataUrl(result, b64, "upload");
-      setMessage({ kind: "ok", text: `已加载离线截图：${file.name}` });
+      loadDataUrl(result, b64, "upload", () => {
+        setPageId("离线截图");
+        setConfidence(null);
+        setAnnotations([]);
+        setMessage({ kind: "ok", text: `已导入本地截图：${file.name}` });
+      });
     };
     reader.readAsDataURL(file);
     e.target.value = "";
@@ -313,7 +355,7 @@ export function VisionStudioPanel({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!loadedImageRef.current) return;
+    if (e.button !== 0 || !loadedImageRef.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const pt = clientToCanonical(e);
     const x = clamp(pt.x, 0, CANONICAL_W - 1);
@@ -346,7 +388,9 @@ export function VisionStudioPanel({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (dragStartRef.current) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
       dragStartRef.current = null;
     }
   };
@@ -369,7 +413,7 @@ export function VisionStudioPanel({
     if (isReadonly || !selection || !imageB64) return;
     const trimmed = templateName.trim();
     if (!trimmed) {
-      setMessage({ kind: "error", text: "请输入模板路径名称" });
+      setMessage({ kind: "error", text: "请输入模板保存路径" });
       return;
     }
     setSaving(true);
@@ -385,7 +429,7 @@ export function VisionStudioPanel({
       setSavedResult(res);
       setMessage({
         kind: "ok",
-        text: `模板已保存至 assets/${status?.server ?? "cn"}/templates/${res.saved_path}`,
+        text: `模板已写入 assets/${status?.server ?? "cn"}/templates/${res.saved_path}`,
       });
     } catch (err) {
       const msg =
@@ -407,32 +451,37 @@ export function VisionStudioPanel({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      setMessage({ kind: "error", text: "剪贴板写入失败，请手动复制 YAML" });
+      setMessage({ kind: "error", text: "剪贴板写入受限，请直接手动复制下方 YAML" });
     }
   };
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-bg-panel px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Calibration Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border border-border-subtle bg-bg-panel px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            disabled={capturing}
+            disabled={capturing || isBusyTask}
+            title={
+              isBusyTask
+                ? "任务执行中已锁定主动抓帧，避免争用本地 OCR；可直接点击「载入实时流帧」"
+                : undefined
+            }
             onClick={() => void handleCapture()}
-            className="inline-flex items-center gap-1.5 rounded bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+            className="chamfer-btn inline-flex items-center gap-2 bg-elmo-orange px-4 py-2 text-[13px] font-semibold text-bg-base tactical-transition hover:bg-elmo-orange-bright disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Camera className="h-3.5 w-3.5" />
-            {capturing ? "抓帧中..." : "Capture Live Frame"}
+            <Camera className="h-4 w-4" />
+            {capturing ? "抓帧中..." : isBusyTask ? "任务运行中" : "抓取实机画面"}
           </button>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded border border-border-strong bg-bg-elevated px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-amber-500/50 hover:text-amber-300"
+            className="inline-flex items-center gap-1.5 border border-border-strong bg-bg-elevated px-3.5 py-2 text-[13px] font-medium text-ink-primary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright"
           >
-            <Upload className="h-3.5 w-3.5" />
-            Upload Offline PNG
+            <Upload className="h-4 w-4" />
+            导入离线截图
           </button>
           <input
             ref={fileInputRef}
@@ -446,60 +495,68 @@ export function VisionStudioPanel({
             <button
               type="button"
               onClick={handleUseStreamFrame}
-              className="inline-flex items-center gap-1.5 rounded border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-300 transition hover:bg-cyan-500/20"
+              className="inline-flex items-center gap-1.5 border border-optical-cyan/45 bg-optical-cyan/10 px-3.5 py-2 text-[13px] font-medium text-optical-cyan tactical-transition hover:bg-optical-cyan/20"
             >
-              <Radio className="h-3.5 w-3.5" />
-              加载实时流帧
+              <Radio className="h-4 w-4" />
+              载入实时流帧
             </button>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
+            aria-pressed={showAnnotations}
             onClick={() => setShowAnnotations((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs transition ${
+            className={`inline-flex items-center gap-1.5 border px-3.5 py-2 text-[13px] font-medium tactical-transition ${
               showAnnotations
-                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                : "border-border-strong bg-bg-elevated text-slate-400"
+                ? "border-status-ok/50 bg-status-ok/12 text-status-ok"
+                : "border-border-strong bg-bg-elevated text-ink-secondary"
             }`}
           >
             {showAnnotations ? (
-              <Eye className="h-3.5 w-3.5" />
+              <Eye className="h-4 w-4" />
             ) : (
-              <EyeOff className="h-3.5 w-3.5" />
+              <EyeOff className="h-4 w-4" />
             )}
-            Show Annotations
+            显示识别框
           </button>
 
           <button
             type="button"
             disabled={!selection}
             onClick={() => setSelection(null)}
-            className="inline-flex items-center gap-1.5 rounded border border-border-strong bg-bg-elevated px-3 py-1.5 text-xs text-slate-300 transition hover:text-slate-100 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 border border-border-strong bg-bg-elevated px-3.5 py-2 text-[13px] text-ink-secondary tactical-transition hover:text-ink-primary disabled:opacity-40"
           >
-            <Eraser className="h-3.5 w-3.5" />
-            Clear Selection
+            <Eraser className="h-4 w-4" />
+            清除选区
           </button>
         </div>
       </div>
 
+      {isBusyTask && (
+        <div className="border-l-4 border-elmo-orange bg-elmo-orange/10 px-4 py-2.5 text-[13px] text-ink-primary">
+          任务执行中：已临时锁定主动抓帧以避免争用 OCR 管线；如需查看当前识别画面，请点击「载入实时流帧」或等待任务结束后再抓帧。
+        </div>
+      )}
+
       {message && (
         <div
-          className={`rounded-lg border px-4 py-2 text-xs ${
+          className={`border-l-4 px-4 py-2.5 text-[13px] ${
             message.kind === "ok"
-              ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300"
-              : "border-red-500/50 bg-red-950/40 text-red-300"
+              ? "border-status-ok bg-status-ok/10 text-emerald-200"
+              : "border-status-danger bg-status-danger/12 text-red-200"
           }`}
         >
           {message.text}
         </div>
       )}
 
-      {/* Main Canvas + Side Inspector */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className="space-y-2 xl:col-span-9">
-          <div className="relative overflow-hidden rounded-lg border border-border-strong bg-bg-base shadow-lg">
+      {/* Optical Reticle Canvas + Inspector */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+        <div className="space-y-2.5 xl:col-span-9">
+          <div className="relative overflow-hidden border border-border-strong bg-bg-recessed">
+            <ReticleCorners />
             <canvas
               ref={canvasRef}
               width={CANONICAL_W}
@@ -513,50 +570,52 @@ export function VisionStudioPanel({
               }`}
             />
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-400 tabular-nums">
-            <div className="flex items-center gap-4">
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border border-border-subtle bg-bg-panel px-4 py-2 font-mono text-[13px] tabular-nums text-ink-secondary">
+            <div className="flex flex-wrap items-center gap-4">
               <span>
-                SOURCE:{" "}
-                <strong className="text-slate-200 uppercase">
-                  {frameSource}
-                </strong>
+                来源：<strong className="uppercase text-ink-primary">{frameSource}</strong>
               </span>
               <span>
-                PAGE: <strong className="text-cyan-300">{pageId}</strong>
-                {confidence !== null
-                  ? ` (${(confidence * 100).toFixed(1)}%)`
-                  : ""}
+                识别页：<strong className="text-optical-cyan">{pageId}</strong>
+                {confidence !== null ? ` (${(confidence * 100).toFixed(1)}%)` : ""}
               </span>
-              <span>ANNOTATIONS: {annotations.length}</span>
+              <span>标注数：{annotations.length}</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <Crosshair className="h-3.5 w-3.5 text-amber-400" />
+              <Crosshair className="h-4 w-4 text-elmo-orange" />
               <span>
-                CURSOR:{" "}
-                {cursorPt ? `[${cursorPt.x}, ${cursorPt.y}]` : "[—, —]"} / 1920×1080
+                {cursorPt ? `[${cursorPt.x}, ${cursorPt.y}]` : "[-, -]"} / 1920×1080
               </span>
             </div>
           </div>
         </div>
 
-        {/* Side Panel */}
-        <aside className="space-y-4 rounded-lg border border-border-subtle bg-bg-panel p-4 xl:col-span-3">
-          <div>
-            <h3 className="text-xs font-semibold tracking-wide text-slate-200 uppercase">
-              Canonical 1920×1080 ROI
-            </h3>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              在左侧画布按住拖拽框选目标区域
-            </p>
-            <div className="mt-3 rounded border border-border-subtle bg-bg-base px-3 py-2 font-mono text-xs text-amber-300 tabular-nums">
+        {/* Right ROI Inspector */}
+        <aside className="flex flex-col divide-y divide-border-subtle border border-border-subtle bg-bg-panel xl:col-span-3">
+          <div className="space-y-3 p-4">
+            <div>
+              <h2 className="text-sm font-semibold text-ink-primary">
+                1920×1080 基准 ROI
+              </h2>
+              <p className="mt-0.5 text-[13px] text-ink-muted">
+                在画布上按住左键拖拽框选按钮区域
+              </p>
+            </div>
+
+            <div className="border border-border-subtle bg-bg-recessed px-3 py-2 font-mono text-[13px] font-semibold tabular-nums text-elmo-orange-bright">
               {selection
                 ? `[${selection.x}, ${selection.y}, ${selection.w}, ${selection.h}]`
-                : "[未选择区域]"}
+                : "尚未框选区域"}
             </div>
-            <div className="mt-2.5 grid grid-cols-2 gap-2">
+
+            <div className="grid grid-cols-2 gap-2.5">
               {(["x", "y", "w", "h"] as const).map((field) => (
-                <label key={field} className="flex items-center gap-1.5 text-xs">
-                  <span className="w-4 font-mono uppercase text-slate-400">
+                <label
+                  key={field}
+                  className="flex items-center gap-2 text-[13px]"
+                >
+                  <span className="w-4 font-mono font-medium uppercase text-ink-muted">
                     {field}
                   </span>
                   <input
@@ -576,37 +635,37 @@ export function VisionStudioPanel({
                               : CANONICAL_H
                     }
                     value={selection ? selection[field] : ""}
-                    placeholder="—"
+                    placeholder="-"
                     disabled={!selection}
                     onChange={(e) => updateRoiField(field, e.target.value)}
-                    className="w-full rounded border border-border-strong bg-bg-base px-2 py-1 font-mono text-xs text-slate-100 tabular-nums focus:border-amber-500 focus:outline-none disabled:opacity-40"
+                    className="w-full border border-border-strong bg-bg-recessed px-2 py-1 font-mono text-[13px] tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:opacity-40"
                   />
                 </label>
               ))}
             </div>
           </div>
 
-          <div className="space-y-3 border-t border-border-subtle pt-4">
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-slate-300">
-                模板名称 (相对 templates/)
+          <div className="space-y-3.5 p-4">
+            <label className="block space-y-1.5">
+              <span className="text-[13px] font-medium text-ink-secondary">
+                模板相对路径
               </span>
               <input
                 type="text"
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
                 placeholder="buttons/start_battle"
-                className="w-full rounded border border-border-strong bg-bg-base px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-amber-500 focus:outline-none"
+                className="w-full border border-border-strong bg-bg-recessed px-3 py-1.5 font-mono text-[13px] text-ink-primary focus:border-elmo-orange focus:outline-none"
               />
-              <span className="block text-[10px] text-slate-500">
-                仅允许 [A-Za-z0-9_-] 与斜杠 /
+              <span className="block text-[13px] text-ink-muted">
+                允许字母、数字、下划线、连字符与斜杠
               </span>
             </label>
 
             <label className="block space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300">匹配阈值 (threshold)</span>
-                <span className="font-mono font-semibold text-amber-300 tabular-nums">
+              <div className="flex items-center justify-between text-[13px]">
+                <span className="text-ink-secondary">匹配置信阈值</span>
+                <span className="font-mono font-semibold tabular-nums text-elmo-orange-bright">
                   {threshold.toFixed(2)}
                 </span>
               </div>
@@ -617,7 +676,7 @@ export function VisionStudioPanel({
                 step={0.01}
                 value={threshold}
                 onChange={(e) => setThreshold(Number.parseFloat(e.target.value))}
-                className="w-full accent-amber-500"
+                className="w-full accent-elmo-orange"
               />
             </label>
 
@@ -625,38 +684,38 @@ export function VisionStudioPanel({
               type="button"
               disabled={isReadonly || !selection || !imageB64 || saving}
               onClick={() => void handleSaveTemplate()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+              className="chamfer-btn inline-flex w-full items-center justify-center gap-2 bg-elmo-orange px-4 py-2.5 text-sm font-semibold text-bg-base tactical-transition hover:bg-elmo-orange-bright disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Save className="h-3.5 w-3.5" />
-              {saving ? "保存中..." : "Save Template PNG"}
+              <Save className="h-4 w-4" />
+              {saving ? "保存中..." : "保存模板 PNG"}
             </button>
           </div>
 
           {savedResult && (
-            <div className="space-y-2 border-t border-border-subtle pt-4">
+            <div className="space-y-2.5 p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-mono text-[11px] text-emerald-400">
+                <span className="truncate font-mono text-[13px] text-status-ok">
                   {savedResult.saved_path}
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleCopyYaml()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border-strong bg-bg-elevated px-2 py-1 text-[11px] text-slate-200 transition hover:border-amber-500/50 hover:text-amber-300"
+                  className="inline-flex shrink-0 items-center gap-1 border border-border-strong bg-bg-elevated px-2.5 py-1 text-[13px] text-ink-primary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright"
                 >
                   {copied ? (
                     <>
-                      <Check className="h-3 w-3 text-emerald-400" />
-                      Copied
+                      <Check className="h-3.5 w-3.5 text-status-ok" />
+                      已复制
                     </>
                   ) : (
                     <>
-                      <Copy className="h-3 w-3" />
-                      Copy YAML Snippet
+                      <Copy className="h-3.5 w-3.5" />
+                      复制 YAML
                     </>
                   )}
                 </button>
               </div>
-              <pre className="max-h-48 overflow-auto rounded border border-border-subtle bg-bg-base p-2.5 font-mono text-[11px] leading-relaxed text-slate-300">
+              <pre className="max-h-48 overflow-auto border border-border-subtle bg-bg-recessed p-2.5 font-mono text-[13px] leading-relaxed text-ink-secondary">
                 {savedResult.yaml_snippet}
               </pre>
             </div>

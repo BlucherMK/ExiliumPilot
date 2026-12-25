@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Save,
   ShieldAlert,
-  ShieldCheck,
   Square,
 } from "lucide-react";
 
@@ -20,6 +19,7 @@ import {
   type EngineStatusPayload,
   type TaskStatus,
 } from "../api/client";
+import elmoBannerUrl from "../assets/elmo-command-banner.jpg";
 import type { ConnectionState } from "../hooks/useEngineStream";
 
 interface DashboardPanelProps {
@@ -31,30 +31,32 @@ interface DashboardPanelProps {
   onRefreshStatus: () => Promise<void>;
 }
 
-const STATUS_STYLE: Record<TaskStatus, string> = {
-  IDLE: "border-slate-600/60 bg-slate-800/60 text-slate-300",
-  RUNNING: "border-emerald-500/50 bg-emerald-500/15 text-emerald-300",
-  PAUSED_NEEDS_INTERVENTION:
-    "border-amber-500/60 bg-amber-500/15 text-amber-300",
-  STOPPING: "border-amber-500/40 bg-amber-500/10 text-amber-200",
-  ERROR: "border-red-500/60 bg-red-500/15 text-red-300",
+const STATUS_META: Record<TaskStatus, { label: string; color: string }> = {
+  IDLE: { label: "待命就绪", color: "text-ink-secondary" },
+  RUNNING: { label: "任务执行中", color: "text-status-ok" },
+  PAUSED_NEEDS_INTERVENTION: {
+    label: "已暂停，等待人工介入",
+    color: "text-elmo-orange-bright",
+  },
+  STOPPING: { label: "正在安全中止", color: "text-elmo-orange" },
+  ERROR: { label: "运行异常", color: "text-status-danger" },
 };
 
 const LOCKED_INVARIANTS = [
   {
     key: "forbid_collapse_pieces",
-    label: "坍塌晶条硬锁 (不可关闭)",
-    value: "LOCKED: TRUE",
+    title: "坍塌晶条硬锁",
+    detail: "识别到晶条消耗弹窗立刻中止",
   },
   {
     key: "forbid_neural_core",
-    label: "基原信息核硬锁 (不可关闭)",
-    value: "LOCKED: TRUE",
+    title: "基原信息核硬锁",
+    detail: "禁止触碰稀缺心智螺旋核",
   },
   {
     key: "allow_stamina_refill",
-    label: "禁止自动回体 (不可关闭)",
-    value: "LOCKED: FALSE",
+    title: "禁止自动回体",
+    detail: "体力不足时干净停止，不消耗道具",
   },
 ] as const;
 
@@ -100,7 +102,7 @@ export function DashboardPanel({
         setFormDirty(false);
       }
     } catch {
-      // Surface auth/connection issues via top-level stream banner.
+      // Top-level stream banner already reports connection or auth issues.
     }
   };
 
@@ -108,7 +110,15 @@ export function DashboardPanel({
     if (status || connectionState === "open") {
       void loadConfig(false);
     }
-  }, [status?.server, status?.safety.dry_run, status?.safety.min_gold_reserve, status?.safety.allow_auto_farm, status?.safety.max_farm_cycles_per_goal, status?.safety.stamina_floor, connectionState]);
+  }, [
+    status?.server,
+    status?.safety.dry_run,
+    status?.safety.min_gold_reserve,
+    status?.safety.allow_auto_farm,
+    status?.safety.max_farm_cycles_per_goal,
+    status?.safety.stamina_floor,
+    connectionState,
+  ]);
 
   const isReadonly = status?.security.lan_readonly ?? false;
   const taskStatus: TaskStatus = status?.task.status ?? "IDLE";
@@ -117,7 +127,7 @@ export function DashboardPanel({
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!config || isReadonly) return;
+    if (!config || isReadonly || isBusyTask) return;
     setSaveFeedback(null);
 
     const parsedGold = Number.parseInt(minGoldReserve, 10);
@@ -125,22 +135,21 @@ export function DashboardPanel({
     const parsedFloor = Number.parseInt(staminaFloor, 10);
 
     if (Number.isNaN(parsedGold) || parsedGold < 0) {
-      setSaveFeedback({ kind: "error", text: "金币保底必须为 ≥ 0 的整数" });
+      setSaveFeedback({ kind: "error", text: "萨狄斯金保留线必须为 ≥ 0 的整数" });
       return;
     }
     if (Number.isNaN(parsedCycles) || parsedCycles < 1 || parsedCycles > 50) {
-      setSaveFeedback({ kind: "error", text: "单目标最大刷本次数必须在 1–50 之间" });
+      setSaveFeedback({ kind: "error", text: "单目标最大补刷轮次必须在 1 到 50 之间" });
       return;
     }
     if (Number.isNaN(parsedFloor) || parsedFloor < 0) {
-      setSaveFeedback({ kind: "error", text: "体力底线必须为 ≥ 0 的整数" });
+      setSaveFeedback({ kind: "error", text: "体力保留底线必须为 ≥ 0 的整数" });
       return;
     }
 
     const payload: AppConfig = {
       ...config,
       safety: {
-        // Hard-enforced immutable invariants preserved verbatim.
         forbid_collapse_pieces: true,
         forbid_neural_core: true,
         allow_stamina_refill: false,
@@ -157,7 +166,7 @@ export function DashboardPanel({
       const updated = await apiClient.updateConfig(payload);
       setConfig(updated);
       setFormDirty(false);
-      setSaveFeedback({ kind: "ok", text: "安全策略已保存并同步到运行引擎" });
+      setSaveFeedback({ kind: "ok", text: "策略已同步至本地运行引擎" });
       await onRefreshStatus();
     } catch (err) {
       const msg =
@@ -203,225 +212,223 @@ export function DashboardPanel({
   const win = status?.window;
   const task = status?.task;
   const sec = status?.security;
+  const statusInfo = STATUS_META[taskStatus];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {win?.elevated_mismatch && (
-        <div className="flex items-start gap-3 rounded-lg border border-red-500/60 bg-red-950/50 px-4 py-3 text-sm text-red-200">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+        <div className="flex items-start gap-3 border-l-4 border-status-danger bg-status-danger/12 px-4 py-3 text-sm text-red-100">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-status-danger" />
           <div>
-            <p className="font-semibold text-red-300">
-              检测到 UAC 权限不匹配 (elevated_mismatch)
-            </p>
-            <p className="mt-0.5 text-xs text-red-200/90">
-              当前 ExiliumPilot 进程与游戏客户端权限级别不一致，前台/后台输入可能被 Windows UIPI 拦截。请以相同权限（管理员或普通用户）重启两者。
+            <p className="font-semibold">检测到 Windows 权限级别不一致</p>
+            <p className="mt-0.5 text-[13px] text-red-200/90">
+              当前终端与游戏客户端权限不匹配，系统 UIPI 会拦截模拟点击。请以相同权限重启两者。
             </p>
           </div>
         </div>
       )}
 
-      {/* Top metric row */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-        {/* Window Binding Card */}
-        <section className="rounded-lg border border-border-subtle bg-bg-panel p-5">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Monitor className="h-4 w-4 text-amber-400" />
-              <h2 className="text-sm font-semibold tracking-wide text-slate-100 uppercase">
-                Window Binding / 窗口绑定
-              </h2>
+      {/* Compact Elmo Command Masthead Strip (keeps live workspace immediately visible) */}
+      <section className="chamfer-panel relative overflow-hidden border border-border-subtle bg-bg-panel">
+        <img
+          src={elmoBannerUrl}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-55"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-bg-panel via-bg-panel/92 to-bg-panel/35"
+        />
+
+        <div className="relative flex flex-wrap items-center justify-between gap-4 px-6 py-5">
+          <div className="space-y-1">
+            <h1 className="text-xl font-bold tracking-tight text-ink-primary">
+              艾莫号作战指挥态势
+            </h1>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-secondary">
+              <span>
+                引擎状态：
+                <strong className={`font-semibold ${statusInfo.color}`}>
+                  {statusInfo.label}
+                </strong>
+              </span>
+              <span className="hidden text-border-strong sm:inline" aria-hidden="true">|</span>
+              <span>
+                当前任务：
+                <strong className="font-mono text-ink-primary">
+                  {task?.current_task ?? "无运行任务"}
+                </strong>
+              </span>
+              <span className="hidden text-border-strong sm:inline" aria-hidden="true">|</span>
+              <span>
+                页面定位：
+                <strong className="font-mono text-optical-cyan">
+                  {task?.current_page ?? "UNKNOWN"}
+                </strong>
+              </span>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => void onRefreshStatus()}
-              className="inline-flex items-center gap-1.5 rounded border border-border-strong bg-bg-elevated px-2.5 py-1 text-xs text-slate-300 transition hover:border-amber-500/50 hover:text-amber-300"
+              className="chamfer-sm inline-flex items-center gap-1.5 border border-border-strong bg-bg-panel/90 px-3.5 py-2 text-[13px] font-medium text-ink-primary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              刷新
+              刷新遥测
             </button>
-          </div>
 
-          <dl className="grid grid-cols-2 gap-3 text-xs">
-            <div className="col-span-2 rounded border border-border-subtle bg-bg-base/70 px-3 py-2">
-              <dt className="text-slate-400">窗口标题</dt>
-              <dd className="mt-0.5 truncate font-mono text-sm text-slate-100">
-                {win?.title ?? "—"}
-              </dd>
-            </div>
-            <div className="rounded border border-border-subtle bg-bg-base/70 px-3 py-2">
-              <dt className="text-slate-400">客户区分辨率</dt>
-              <dd className="mt-0.5 font-mono text-sm text-amber-300 tabular-nums">
-                {win ? `${win.client_width} × ${win.client_height}` : "—"}
-              </dd>
-            </div>
-            <div className="rounded border border-border-subtle bg-bg-base/70 px-3 py-2">
-              <dt className="text-slate-400">捕获后端</dt>
-              <dd className="mt-0.5 font-mono text-sm uppercase text-slate-100">
-                {win?.backend ?? "—"}
-              </dd>
-            </div>
-            <div className="rounded border border-border-subtle bg-bg-base/70 px-3 py-2">
-              <dt className="text-slate-400">DPI 感知</dt>
-              <dd className="mt-0.5">
-                <span
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] font-medium ${
-                    win?.dpi_aware
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : "bg-amber-500/15 text-amber-300"
-                  }`}
-                >
-                  {win ? (win.dpi_aware ? "AWARE" : "UNAWARE") : "—"}
-                </span>
-              </dd>
-            </div>
-            <div className="rounded border border-border-subtle bg-bg-base/70 px-3 py-2">
-              <dt className="text-slate-400">窗口句柄 (HWND)</dt>
-              <dd className="mt-0.5 font-mono text-sm text-slate-300 tabular-nums">
-                {win ? `0x${win.hwnd.toString(16).toUpperCase()}` : "—"}
-              </dd>
-            </div>
-          </dl>
-        </section>
-
-        {/* Live Task Status Card */}
-        <section className="flex flex-col justify-between rounded-lg border border-border-subtle bg-bg-panel p-5">
-          <div>
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                <h2 className="text-sm font-semibold tracking-wide text-slate-100 uppercase">
-                  Task Status / 实时任务状态
-                </h2>
-              </div>
-              <span
-                className={`rounded border px-2.5 py-0.5 font-mono text-xs font-semibold ${STATUS_STYLE[taskStatus]}`}
+            {taskStatus === "PAUSED_NEEDS_INTERVENTION" && (
+              <button
+                type="button"
+                disabled={isReadonly || actionBusy}
+                onClick={() => void handleResume()}
+                className="chamfer-btn inline-flex items-center gap-1.5 bg-status-ok px-4 py-2 text-[13px] font-semibold text-bg-base tactical-transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {taskStatus}
-              </span>
-            </div>
+                <Play className="h-3.5 w-3.5" />
+                恢复任务
+              </button>
+            )}
 
-            <dl className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded border border-border-subtle bg-bg-base/70 px-3 py-2">
-                <dt className="text-slate-400">当前任务</dt>
-                <dd className="mt-0.5 font-mono text-sm text-slate-100">
-                  {task?.current_task ?? "NONE"}
-                </dd>
-              </div>
-              <div className="rounded border border-border-subtle bg-bg-base/70 px-3 py-2">
-                <dt className="text-slate-400">PageGraph 识别页</dt>
-                <dd className="mt-0.5 font-mono text-sm text-cyan-300">
-                  {task?.current_page ?? "UNKNOWN"}
-                </dd>
-              </div>
-              <div className="col-span-2 rounded border border-border-subtle bg-bg-base/70 px-3 py-2">
-                <dt className="text-slate-400">最近执行结果</dt>
-                {task?.last_result ? (
-                  <dd className="mt-1 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-slate-700/70 px-1.5 py-0.5 font-mono text-[11px] text-amber-300">
-                        {task.last_result.outcome}
-                      </span>
-                      <span className="text-slate-200">
-                        {task.last_result.summary}
-                      </span>
-                    </div>
-                  </dd>
-                ) : (
-                  <dd className="mt-0.5 font-mono text-slate-500">暂无记录</dd>
-                )}
-              </div>
-            </dl>
-
-            {(task?.error_message || actionError) && (
-              <div className="mt-3 rounded border border-red-500/40 bg-red-950/40 px-3 py-2 font-mono text-xs text-red-300">
-                {actionError ?? task?.error_message}
-              </div>
+            {isBusyTask && (
+              <button
+                type="button"
+                disabled={isReadonly || actionBusy}
+                onClick={() => void handleStop()}
+                className="chamfer-btn inline-flex items-center gap-1.5 bg-status-danger px-4 py-2 text-[13px] font-semibold text-white tactical-transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Square className="h-3.5 w-3.5" />
+                停止当前任务
+              </button>
             )}
           </div>
+        </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
-            <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-              {task?.started_at
-                ? `STARTED: ${new Date(task.started_at).toLocaleString()}`
-                : "STARTED: —"}
-            </span>
-            <div className="flex items-center gap-2">
-              {taskStatus === "PAUSED_NEEDS_INTERVENTION" && (
-                <button
-                  type="button"
-                  disabled={isReadonly || actionBusy}
-                  onClick={() => void handleResume()}
-                  className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  恢复任务 (Resume)
-                </button>
-              )}
-              {isBusyTask && (
-                <button
-                  type="button"
-                  disabled={isReadonly || actionBusy}
-                  onClick={() => void handleStop()}
-                  className="inline-flex items-center gap-1.5 rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Square className="h-3.5 w-3.5" />
-                  停止任务
-                </button>
-              )}
-            </div>
+        {(task?.last_result || task?.error_message || actionError) && (
+          <div className="relative border-t border-border-subtle/80 bg-bg-recessed/85 px-6 py-2.5 text-[13px]">
+            {actionError || task?.error_message ? (
+              <p className="font-mono text-red-300">
+                {actionError ?? task?.error_message}
+              </p>
+            ) : (
+              task?.last_result && (
+                <p className="flex flex-wrap items-center gap-2 text-ink-secondary">
+                  <span className="font-mono font-semibold text-elmo-orange-bright">
+                    [{task.last_result.outcome}]
+                  </span>
+                  <span className="text-ink-primary">{task.last_result.summary}</span>
+                  {task.started_at && (
+                    <span className="ml-auto font-mono text-ink-muted tabular-nums">
+                      {new Date(task.started_at).toLocaleString()}
+                    </span>
+                  )}
+                </p>
+              )
+            )}
           </div>
-        </section>
-      </div>
+        )}
+      </section>
 
-      {/* Safety Policy Card */}
-      <section className="rounded-lg border border-border-subtle bg-bg-panel p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-red-400" />
-            <h2 className="text-sm font-semibold tracking-wide text-slate-100 uppercase">
-              Safety Policy / 安全红线与策略护栏
+      {/* Architectural 1px-divided Telemetry Matrix (zero nested card-in-card cages) */}
+      <section className="border border-border-subtle bg-bg-panel">
+        <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <Monitor className="h-4 w-4 text-elmo-orange" />
+            <h2 className="text-base font-semibold text-ink-primary">
+              客户端窗口绑定与底层驱动
+            </h2>
+          </div>
+          <span className="font-mono text-[13px] text-ink-muted tabular-nums">
+            HWND {win ? `0x${win.hwnd.toString(16).toUpperCase()}` : "0x0"}
+          </span>
+        </div>
+
+        <dl className="grid grid-cols-1 divide-y divide-border-subtle sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
+          <div className="px-5 py-4">
+            <dt className="text-[13px] text-ink-muted">绑定窗口标题</dt>
+            <dd className="mt-1 truncate font-mono text-sm font-medium text-ink-primary">
+              {win?.title ?? "未检测到目标窗口"}
+            </dd>
+          </div>
+          <div className="px-5 py-4">
+            <dt className="text-[13px] text-ink-muted">客户区分辨率</dt>
+            <dd className="mt-1 font-mono text-sm font-semibold tabular-nums text-elmo-orange-bright">
+              {win ? `${win.client_width} × ${win.client_height}` : "-"}
+            </dd>
+          </div>
+          <div className="px-5 py-4">
+            <dt className="text-[13px] text-ink-muted">图像捕获通道</dt>
+            <dd className="mt-1 font-mono text-sm font-medium uppercase text-ink-primary">
+              {win?.backend ?? "-"}
+            </dd>
+          </div>
+          <div className="px-5 py-4">
+            <dt className="text-[13px] text-ink-muted">Per-Monitor DPI</dt>
+            <dd
+              className={`mt-1 font-mono text-sm font-semibold ${
+                win?.dpi_aware ? "text-status-ok" : "text-elmo-orange"
+              }`}
+            >
+              {win ? (win.dpi_aware ? "已启用缩放对齐" : "未启用") : "-"}
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      {/* Safety Policy & Immutable V1 Hard Locks */}
+      <section className="border border-border-subtle bg-bg-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <ShieldAlert className="h-4 w-4 text-status-danger" />
+            <h2 className="text-base font-semibold text-ink-primary">
+              安全红线与养成策略护栏
             </h2>
           </div>
           {isBusyTask && (
-            <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-[11px] text-amber-300">
-              任务运行中，配置保存已锁定 (409)
+            <span className="text-[13px] font-medium text-elmo-orange-bright">
+              任务运行中，配置保存暂时锁定
             </span>
           )}
         </div>
 
-        {/* Immutable Read-Only Locked Badges */}
-        <div className="mb-5">
-          <p className="mb-2 text-xs font-medium text-slate-400">
-            V1 不可变安全硬锁（代码层强制只读，不可关闭）
-          </p>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+        {/* Immutable Hard Locks with restrained GF2 hazard stripe */}
+        <div className="border-b border-border-subtle bg-bg-recessed">
+          <div className="grid grid-cols-1 divide-y divide-border-subtle md:grid-cols-3 md:divide-x md:divide-y-0">
             {LOCKED_INVARIANTS.map((item) => (
               <div
                 key={item.key}
                 role="status"
                 aria-readonly="true"
-                className="flex items-center justify-between rounded-md border border-red-500/40 bg-red-950/30 px-3.5 py-2.5"
+                className="flex items-stretch"
               >
-                <div className="flex items-center gap-2">
-                  <Lock className="h-4 w-4 shrink-0 text-red-400" />
-                  <span className="text-xs font-semibold text-red-200">
-                    {item.label}
-                  </span>
+                <span
+                  aria-hidden="true"
+                  className="hazard-stripe w-2 shrink-0"
+                />
+                <div className="flex flex-1 items-start gap-3 px-4 py-3.5">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-status-danger" />
+                  <div>
+                    <div className="text-sm font-semibold text-ink-primary">
+                      {item.title}
+                    </div>
+                    <div className="mt-0.5 text-[13px] text-ink-muted">
+                      {item.detail}
+                    </div>
+                  </div>
                 </div>
-                <span className="rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300">
-                  {item.value}
-                </span>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Editable Guardrails Form */}
-        <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {/* Configurable Guardrails Form */}
+        <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-5 p-5">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">
-                萨狄斯金保底 (min_gold_reserve)
+              <span className="text-[13px] font-medium text-ink-secondary">
+                萨狄斯金保留底线
               </span>
               <input
                 type="number"
@@ -433,13 +440,13 @@ export function DashboardPanel({
                   setMinGoldReserve(e.target.value);
                   setFormDirty(true);
                 }}
-                className="w-full rounded border border-border-strong bg-bg-base px-3 py-2 font-mono text-sm text-slate-100 tabular-nums focus:border-amber-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 font-mono text-sm tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">
-                单目标最大刷本轮次 (max_farm_cycles_per_goal)
+              <span className="text-[13px] font-medium text-ink-secondary">
+                单人形最大补刷轮次 (1–50)
               </span>
               <input
                 type="number"
@@ -451,13 +458,13 @@ export function DashboardPanel({
                   setMaxFarmCycles(e.target.value);
                   setFormDirty(true);
                 }}
-                className="w-full rounded border border-border-strong bg-bg-base px-3 py-2 font-mono text-sm text-slate-100 tabular-nums focus:border-amber-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 font-mono text-sm tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">
-                体力底线保留 (stamina_floor)
+              <span className="text-[13px] font-medium text-ink-secondary">
+                体力保留底线
               </span>
               <input
                 type="number"
@@ -468,14 +475,14 @@ export function DashboardPanel({
                   setStaminaFloor(e.target.value);
                   setFormDirty(true);
                 }}
-                className="w-full rounded border border-border-strong bg-bg-base px-3 py-2 font-mono text-sm text-slate-100 tabular-nums focus:border-amber-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 font-mono text-sm tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
               />
             </label>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle pt-4">
             <div className="flex flex-wrap items-center gap-6">
-              <label className="inline-flex cursor-pointer items-center gap-2.5 text-xs text-slate-200">
+              <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-ink-primary">
                 <input
                   type="checkbox"
                   checked={allowAutoFarm}
@@ -484,16 +491,12 @@ export function DashboardPanel({
                     setAllowAutoFarm(e.target.checked);
                     setFormDirty(true);
                   }}
-                  className="h-4 w-4 rounded border-border-strong bg-bg-base accent-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="h-4 w-4 accent-elmo-orange disabled:cursor-not-allowed disabled:opacity-50"
                 />
-                <span>
-                  允许自动补刷材料 (
-                  <code className="font-mono text-slate-400">allow_auto_farm</code>
-                  )
-                </span>
+                <span>材料不足时自动切换补给本刷取</span>
               </label>
 
-              <label className="inline-flex cursor-pointer items-center gap-2.5 text-xs text-slate-200">
+              <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-ink-primary">
                 <input
                   type="checkbox"
                   checked={dryRun}
@@ -502,28 +505,25 @@ export function DashboardPanel({
                     setDryRun(e.target.checked);
                     setFormDirty(true);
                   }}
-                  className="h-4 w-4 rounded border-border-strong bg-bg-base accent-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="h-4 w-4 accent-elmo-orange disabled:cursor-not-allowed disabled:opacity-50"
                 />
-                <span>
-                  演练模式 / 拦截真实点击 (
-                  <code className="font-mono text-amber-300">dry_run</code>)
-                </span>
+                <span>演练模式（仅识别规划，拦截真实键鼠输入）</span>
               </label>
             </div>
 
             <div className="flex items-center gap-3">
               {saveFeedback && (
                 <span
-                  className={`inline-flex items-center gap-1.5 text-xs ${
+                  className={`inline-flex items-center gap-1.5 text-[13px] ${
                     saveFeedback.kind === "ok"
-                      ? "text-emerald-400"
-                      : "text-red-400"
+                      ? "text-status-ok"
+                      : "text-status-danger"
                   }`}
                 >
                   {saveFeedback.kind === "ok" ? (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <CheckCircle2 className="h-4 w-4" />
                   ) : (
-                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <AlertTriangle className="h-4 w-4" />
                   )}
                   {saveFeedback.text}
                 </span>
@@ -531,43 +531,31 @@ export function DashboardPanel({
               <button
                 type="submit"
                 disabled={controlsDisabled || saving}
-                className="inline-flex items-center gap-2 rounded bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                className="chamfer-btn inline-flex items-center gap-2 bg-elmo-orange px-5 py-2 text-sm font-semibold text-bg-base tactical-transition hover:bg-elmo-orange-bright disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Save className="h-3.5 w-3.5" />
-                {saving ? "保存中..." : "保存配置"}
+                <Save className="h-4 w-4" />
+                {saving ? "保存中..." : "应用策略"}
               </button>
             </div>
           </div>
         </form>
       </section>
 
-      {/* LAN Security & Token Card */}
-      <section className="rounded-lg border border-border-subtle bg-bg-panel p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-amber-400" />
-            <h2 className="text-sm font-semibold tracking-wide text-slate-100 uppercase">
-              LAN Security &amp; Bearer Token
+      {/* LAN Access & Bearer Token */}
+      <section className="border border-border-subtle bg-bg-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <KeyRound className="h-4 w-4 text-elmo-orange" />
+            <h2 className="text-base font-semibold text-ink-primary">
+              局域网访问令牌
             </h2>
           </div>
-          <div className="flex items-center gap-2 font-mono text-[11px]">
-            <span className="rounded border border-border-strong bg-bg-base px-2 py-0.5 text-slate-300">
-              HOST: {sec?.host ?? "—"}
+          <div className="flex items-center gap-3 font-mono text-[13px] text-ink-secondary">
+            <span>{sec?.host ?? "127.0.0.1"}</span>
+            <span className="text-border-strong">/</span>
+            <span className={authRequired ? "text-elmo-orange-bright" : "text-status-ok"}>
+              {authRequired ? "需要令牌校验" : "本机回环直连"}
             </span>
-            <span
-              className={`rounded border px-2 py-0.5 ${
-                authRequired
-                  ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                  : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-              }`}
-            >
-              {authRequired ? "AUTH REQUIRED" : "LOCAL OPEN"}
-            </span>
-            {sec?.lan_readonly && (
-              <span className="rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-amber-300">
-                READ-ONLY
-              </span>
-            )}
           </div>
         </div>
 
@@ -576,21 +564,21 @@ export function DashboardPanel({
             e.preventDefault();
             onApplyToken(tokenInput);
           }}
-          className="flex flex-col gap-2 sm:flex-row"
+          className="flex flex-col gap-3 p-5 sm:flex-row"
         >
           <input
             type="password"
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
-            placeholder="输入局域网 Bearer Token（仅保存在当前会话 sessionStorage）"
-            className="flex-1 rounded border border-border-strong bg-bg-base px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+            placeholder="仅远程局域网连接时需要填写 Bearer Token（保存在当前会话）"
+            className="flex-1 border border-border-strong bg-bg-recessed px-3 py-2 font-mono text-[13px] text-ink-primary placeholder:text-ink-muted focus:border-elmo-orange focus:outline-none"
           />
           <div className="flex items-center gap-2">
             <button
               type="submit"
-              className="rounded border border-amber-500/60 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25"
+              className="chamfer-sm border border-elmo-orange/70 bg-elmo-orange/15 px-4 py-2 text-[13px] font-semibold text-elmo-orange-bright tactical-transition hover:bg-elmo-orange/25"
             >
-              应用并重连
+              应用重连
             </button>
             <button
               type="button"
@@ -598,7 +586,7 @@ export function DashboardPanel({
                 setTokenInput("");
                 onApplyToken("");
               }}
-              className="rounded border border-border-strong bg-bg-elevated px-3 py-2 text-xs text-slate-300 transition hover:text-slate-100"
+              className="border border-border-strong bg-bg-elevated px-3.5 py-2 text-[13px] text-ink-secondary tactical-transition hover:text-ink-primary"
             >
               清除
             </button>
