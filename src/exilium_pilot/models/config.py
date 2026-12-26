@@ -27,11 +27,15 @@ class SafetyPolicy(BaseModel):
     dry_run: bool = False
 
 
+AspectMode = Literal["auto", "letterbox", "stretch", "strict_16_9"]
+
+
 class CaptureConfig(BaseModel):
     """Window capture backend settings."""
 
     backend: Literal["print_window", "bitblt", "mock"] = "print_window"
     window_title_pattern: str = "少女前线2"
+    aspect_mode: AspectMode = "auto"
 
 
 class InputConfig(BaseModel):

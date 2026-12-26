@@ -18,6 +18,7 @@ from exilium_pilot.models.tasks import TaskRequest
 from exilium_pilot.models.vision import DebugAnnotation
 from exilium_pilot.navigation.healer import HardGuardrailError
 from exilium_pilot.tasks.base import BaseTask, TaskContext, TaskResult
+from exilium_pilot.tasks.daily import DailyRoutineTask
 from exilium_pilot.tasks.doll_planner import DollProgressionPlanner
 from exilium_pilot.tasks.supply import SupplyStageTask
 
@@ -50,6 +51,7 @@ class TaskRunner:
         self._builders: dict[str, Callable[[Any], BaseTask]] = {
             "supply": SupplyStageTask,
             "doll_progression": DollProgressionPlanner,
+            "daily_routine": DailyRoutineTask,
         }
         if task_builders:
             self._builders.update(task_builders)

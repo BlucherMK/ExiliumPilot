@@ -40,7 +40,12 @@ from exilium_pilot.driver.win32 import (
 )
 from exilium_pilot.models.common import ExiliumError, Rect, TaskStatus
 from exilium_pilot.models.config import AppConfig
-from exilium_pilot.models.tasks import TaskRequest
+from exilium_pilot.models.tasks import (
+    DailyRoutineConfig,
+    DailyRoutinePreset,
+    DailyStepConfig,
+    TaskRequest,
+)
 from exilium_pilot.models.vision import OcrBox
 from exilium_pilot.navigation.assets import AssetLoader
 from exilium_pilot.navigation.healer import DeterministicHealer
@@ -54,6 +59,7 @@ from exilium_pilot.server.auth import (
 )
 from exilium_pilot.server.ws import WebSocketHub, encode_image_b64
 from exilium_pilot.tasks.base import TaskContext
+from exilium_pilot.tasks.daily_presets import DailyPresetStore
 from exilium_pilot.tasks.runner import TaskRunner
 from exilium_pilot.vision.annotator import render_annotations
 from exilium_pilot.vision.matcher import TemplateMatcher
@@ -91,6 +97,16 @@ class RuntimeModeRequest(BaseModel):
     mock_mode: bool
 
 
+class DailyPresetSaveRequest(BaseModel):
+    """Payload for creating or updating a customizable daily routine preset."""
+
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=240)
+    continue_on_step_error: bool = True
+    steps: list[DailyStepConfig] = Field(min_length=1)
+    set_as_default: bool = False
+
+
 @dataclass
 class EngineRuntime:
     """Shared engine dependencies exposed via FastAPI REST and WebSocket endpoints."""
@@ -105,6 +121,7 @@ class EngineRuntime:
     event_bus: EventBus
     assets_root: Path
     snapshot_dir: Path
+    preset_store: DailyPresetStore = field(default_factory=DailyPresetStore)
     mock_mode: bool = False
     emergency_stop: GlobalEmergencyStop | None = None
     scenario_path: Path | None = None
@@ -145,7 +162,7 @@ def _build_win32_controller(
     except (ExiliumError, RuntimeError, OSError):
         cw, ch, hwnd = CANONICAL_WIDTH, CANONICAL_HEIGHT, 0
 
-    mapper = CoordinateMapper(cw, ch)
+    mapper = CoordinateMapper(cw, ch, aspect_mode=config.capture.aspect_mode)
     input_driver: InputDriver
     if config.input.driver == "post_message":
         input_driver = PostMessageInput(
@@ -276,6 +293,8 @@ def build_runtime(
         event_bus=bus,
         emergency_stop=emergency_stop,
     )
+    snapshot_path = Path(snapshot_dir)
+    preset_store = DailyPresetStore(store_path=snapshot_path.parent / "daily_presets.json")
     runtime = EngineRuntime(
         config=cfg,
         controller=controller,
@@ -286,7 +305,8 @@ def build_runtime(
         runner=runner,
         event_bus=bus,
         assets_root=Path(assets_root),
-        snapshot_dir=Path(snapshot_dir),
+        snapshot_dir=snapshot_path,
+        preset_store=preset_store,
         mock_mode=use_mock,
         emergency_stop=emergency_stop,
         scenario_path=Path(scenario_path) if scenario_path is not None else None,
@@ -696,11 +716,56 @@ def create_app(
         )
         return _status_payload(runtime, sec)
 
+    @app.get("/api/daily/presets", dependencies=[Depends(verify_read_access)])
+    def list_daily_presets() -> dict[str, Any]:
+        return runtime.preset_store.list_presets().model_dump(mode="json")
+
+    @app.put("/api/daily/presets/{preset_id}", dependencies=[Depends(verify_write_access)])
+    def upsert_daily_preset(preset_id: str, req: DailyPresetSaveRequest) -> dict[str, Any]:
+        if not _VALID_TEMPLATE_SEGMENT_RE.match(preset_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Preset ID must match [A-Za-z0-9_-]+.",
+            )
+        preset = DailyRoutinePreset(
+            id=preset_id,
+            name=req.name,
+            description=req.description,
+            continue_on_step_error=req.continue_on_step_error,
+            steps=req.steps,
+        )
+        updated = runtime.preset_store.upsert_preset(preset, set_as_default=req.set_as_default)
+        return updated.model_dump(mode="json")
+
+    @app.delete("/api/daily/presets/{preset_id}", dependencies=[Depends(verify_write_access)])
+    def delete_daily_preset(preset_id: str) -> dict[str, Any]:
+        try:
+            updated = runtime.preset_store.delete_preset(preset_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return updated.model_dump(mode="json")
+
+    @app.post("/api/daily/presets/{preset_id}/default", dependencies=[Depends(verify_write_access)])
+    def set_default_daily_preset(preset_id: str) -> dict[str, Any]:
+        try:
+            updated = runtime.preset_store.set_default(preset_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return updated.model_dump(mode="json")
+
     @app.post("/api/tasks/start", dependencies=[Depends(verify_write_access)])
     def start_task(task_request: TaskRequest) -> dict[str, Any]:
+        resolved_req: TaskRequest = task_request
+        if isinstance(task_request, DailyRoutineConfig):
+            try:
+                resolved_req = runtime.preset_store.resolve_request(task_request)
+            except KeyError as exc:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         with runtime._lock:
             try:
-                runtime.runner.start(task_request)
+                runtime.runner.start(resolved_req)
             except RuntimeError as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
             snapshot = runtime.runner.get_status_snapshot().model_dump(mode="json")

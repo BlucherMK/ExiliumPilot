@@ -31,6 +31,25 @@ export type DollGoalStatus =
   | "SKIPPED"
   | "BLOCKED";
 
+export type AspectMode = "auto" | "letterbox" | "stretch" | "strict_16_9";
+
+export type DailyStepKind =
+  | "platoon_checkin"
+  | "dispatch_orders"
+  | "shop_free_pack"
+  | "mail_claim"
+  | "combat_exercise"
+  | "stamina_spend"
+  | "daily_rewards"
+  | "custom_action";
+
+export type DailyStepStatus =
+  | "PENDING"
+  | "RUNNING"
+  | "DONE"
+  | "SKIPPED"
+  | "FAILED";
+
 export interface Rect {
   x: number;
   y: number;
@@ -46,6 +65,9 @@ export interface WindowInfo {
   dpi_aware: boolean;
   elevated_mismatch: boolean;
   backend: string;
+  effective_viewport?: [number, number, number, number] | null;
+  scale_factor?: number;
+  resolution_mode?: string;
 }
 
 export interface SafetyPolicy {
@@ -62,6 +84,7 @@ export interface SafetyPolicy {
 export interface CaptureConfig {
   backend: "print_window" | "bitblt" | "mock";
   window_title_pattern: string;
+  aspect_mode: AspectMode;
 }
 
 export interface InputConfig {
@@ -188,7 +211,63 @@ export interface DollProgressionConfig {
   batch_runs: number;
 }
 
-export type TaskRequest = SupplyStageConfig | DollProgressionConfig;
+export interface DailyStepConfig {
+  id: string;
+  kind: DailyStepKind;
+  label: string;
+  enabled: boolean;
+  exercise_runs?: number;
+  stamina_mode?: "supply" | "doll_progression";
+  supply?: SupplyStageConfig | null;
+  doll_progression?: DollProgressionConfig | null;
+  target_page?: string | null;
+  click_keywords?: string[];
+}
+
+export interface DailyRoutinePreset {
+  id: string;
+  name: string;
+  description: string;
+  builtin: boolean;
+  continue_on_step_error: boolean;
+  steps: DailyStepConfig[];
+}
+
+export interface DailyPresetsPayload {
+  default_preset_id: string;
+  presets: DailyRoutinePreset[];
+}
+
+export interface DailyPresetSaveRequest {
+  name: string;
+  description: string;
+  continue_on_step_error: boolean;
+  steps: DailyStepConfig[];
+  set_as_default?: boolean;
+}
+
+export interface DailyStepReport {
+  step_id: string;
+  kind: DailyStepKind;
+  label: string;
+  status: DailyStepStatus;
+  summary: string;
+  elapsed_sec: number;
+  metrics: Record<string, unknown>;
+}
+
+export interface DailyRoutineConfig {
+  kind: "daily_routine";
+  preset_id?: string | null;
+  preset_name?: string | null;
+  continue_on_step_error?: boolean;
+  steps?: DailyStepConfig[] | null;
+}
+
+export type TaskRequest =
+  | SupplyStageConfig
+  | DollProgressionConfig
+  | DailyRoutineConfig;
 
 export interface TaskActionResponse {
   started?: boolean;
@@ -359,6 +438,33 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ mock_mode: mockMode }),
     }),
+
+  listDailyPresets: (): Promise<DailyPresetsPayload> =>
+    apiFetch<DailyPresetsPayload>("/api/daily/presets"),
+
+  saveDailyPreset: (
+    presetId: string,
+    payload: DailyPresetSaveRequest,
+  ): Promise<DailyPresetsPayload> =>
+    apiFetch<DailyPresetsPayload>(
+      `/api/daily/presets/${encodeURIComponent(presetId)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteDailyPreset: (presetId: string): Promise<DailyPresetsPayload> =>
+    apiFetch<DailyPresetsPayload>(
+      `/api/daily/presets/${encodeURIComponent(presetId)}`,
+      { method: "DELETE" },
+    ),
+
+  setDefaultDailyPreset: (presetId: string): Promise<DailyPresetsPayload> =>
+    apiFetch<DailyPresetsPayload>(
+      `/api/daily/presets/${encodeURIComponent(presetId)}/default`,
+      { method: "POST" },
+    ),
 
   startTask: (req: TaskRequest): Promise<TaskActionResponse> =>
     apiFetch<TaskActionResponse>("/api/tasks/start", {

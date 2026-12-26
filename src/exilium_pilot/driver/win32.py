@@ -1127,7 +1127,11 @@ class Win32Controller(Controller):
         )
         if current_hwnd != win_info.hwnd or dims_changed:
             if dims_changed:
-                self._mapper = CoordinateMapper(win_info.client_width, win_info.client_height)
+                self._mapper = CoordinateMapper(
+                    win_info.client_width,
+                    win_info.client_height,
+                    aspect_mode=self._mapper.aspect_mode,
+                )
             if isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput):
                 self._input_driver.hwnd = win_info.hwnd
                 self._input_driver._mapper = self._mapper
@@ -1143,57 +1147,56 @@ class Win32Controller(Controller):
     def capture(self) -> np.ndarray:
         self._emergency_stop.check_or_raise()
         self._refresh_window_binding()
-        self._mapper.validate_aspect_ratio()
+        if self._mapper.aspect_mode == "strict_16_9":
+            self._mapper.validate_aspect_ratio()
         raw = self._capture.grab()
         return self._mapper.normalize_frame(raw)
 
     def click(self, pt: Point, *, jitter_px: int = 4) -> None:
         self._emergency_stop.check_or_raise()
-        if (
-            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
-            and self._input_driver.hwnd == 0
-        ):
-            self._refresh_window_binding()
+        self._refresh_window_binding()
         self._input_driver.click(pt, jitter_px=jitter_px)
 
     def long_press(self, pt: Point, duration_ms: int) -> None:
         self._emergency_stop.check_or_raise()
-        if (
-            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
-            and self._input_driver.hwnd == 0
-        ):
-            self._refresh_window_binding()
+        self._refresh_window_binding()
         self._input_driver.long_press(pt, duration_ms)
 
     def drag(self, start: Point, end: Point, duration_ms: int = 450) -> None:
         self._emergency_stop.check_or_raise()
-        if (
-            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
-            and self._input_driver.hwnd == 0
-        ):
-            self._refresh_window_binding()
+        self._refresh_window_binding()
         self._input_driver.drag(start, end, duration_ms=duration_ms)
 
     def scroll(self, pt: Point, delta: int) -> None:
         self._emergency_stop.check_or_raise()
-        if (
-            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
-            and self._input_driver.hwnd == 0
-        ):
-            self._refresh_window_binding()
+        self._refresh_window_binding()
         self._input_driver.scroll(pt, delta)
 
     def press_key(self, vk_code: int) -> None:
         self._emergency_stop.check_or_raise()
-        if (
-            isinstance(self._input_driver, ForegroundHumanizedInput | PostMessageInput)
-            and self._input_driver.hwnd == 0
-        ):
-            self._refresh_window_binding()
+        self._refresh_window_binding()
         self._input_driver.press_key(vk_code)
 
     def get_window_info(self) -> WindowInfo:
-        return self._capture.get_window_info()
+        info = self._capture.get_window_info()
+        if info.client_width > 0 and info.client_height > 0:
+            if (
+                self._mapper.client_width != info.client_width
+                or self._mapper.client_height != info.client_height
+            ):
+                self._mapper = CoordinateMapper(
+                    info.client_width,
+                    info.client_height,
+                    aspect_mode=self._mapper.aspect_mode,
+                )
+            return info.model_copy(
+                update={
+                    "effective_viewport": self._mapper.effective_viewport,
+                    "scale_factor": self._mapper.scale_factor,
+                    "resolution_mode": self._mapper.resolution_mode,
+                }
+            )
+        return info
 
     def close(self) -> None:
         self._emergency_stop.stop()

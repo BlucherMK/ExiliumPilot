@@ -28,3 +28,39 @@ pages:
         action:
           kind: click_point
           point: { x: 1620, y: 420 }
+      - target: platoon_hub
+        cost: 1.0
+        wait_ms: 600
+        action:
+          kind: click_point
+          point: { x: 1420, y: 860 }
+      - target: dispatch_orders
+        cost: 1.0
+        wait_ms: 600
+        action:
+          kind: click_point
+          point: { x: 1620, y: 600 }
+      - target: shop_hub
+        cost: 1.0
+        wait_ms: 600
+        action:
+          kind: click_point
+          point: { x: 1780, y: 720 }
+      - target: mail_box
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: click_point
+          point: { x: 120, y: 260 }
+      - target: combat_exercise
+        cost: 1.2
+        wait_ms: 600
+        action:
+          kind: click_point
+          point: { x: 1620, y: 280 }
+      - target: daily_missions
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: click_point
+          point: { x: 120, y: 400 }

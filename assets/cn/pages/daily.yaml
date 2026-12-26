@@ -1,0 +1,132 @@
+pages:
+  - id: platoon_hub
+    display_name: 班组大厅
+    priority: 12
+    anchors:
+      mode: any_of
+      items:
+        - kind: ocr
+          ocr_text: 班组要务
+          ocr_roi: { x: 100, y: 80, w: 600, h: 160 }
+          fuzzy_threshold: 0.72
+        - kind: ocr
+          ocr_text: 班组补给
+          ocr_roi: { x: 100, y: 120, w: 1700, h: 860 }
+          fuzzy_threshold: 0.72
+    transitions:
+      - target: lobby
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: click_point
+          point: { x: 100, y: 60 }
+
+  - id: dispatch_orders
+    display_name: 每日订单与调度室
+    priority: 12
+    anchors:
+      mode: any_of
+      items:
+        - kind: ocr
+          ocr_text: 每日订单
+          ocr_roi: { x: 80, y: 40, w: 560, h: 140 }
+          fuzzy_threshold: 0.72
+        - kind: ocr
+          ocr_text: 调度收益
+          ocr_roi: { x: 100, y: 100, w: 1720, h: 880 }
+          fuzzy_threshold: 0.72
+    transitions:
+      - target: lobby
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: click_point
+          point: { x: 100, y: 60 }
+
+  - id: shop_hub
+    display_name: 商城
+    priority: 12
+    anchors:
+      mode: any_of
+      items:
+        - kind: ocr
+          ocr_text: 商城
+          ocr_roi: { x: 80, y: 40, w: 420, h: 120 }
+          fuzzy_threshold: 0.75
+        - kind: ocr
+          ocr_text: 品质甄选
+          ocr_roi: { x: 60, y: 120, w: 500, h: 820 }
+          fuzzy_threshold: 0.72
+    transitions:
+      - target: lobby
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: click_point
+          point: { x: 100, y: 60 }
+
+  - id: mail_box
+    display_name: 邮箱
+    priority: 12
+    anchors:
+      mode: any_of
+      items:
+        - kind: ocr
+          ocr_text: 邮箱
+          ocr_roi: { x: 80, y: 40, w: 400, h: 120 }
+          fuzzy_threshold: 0.75
+        - kind: ocr
+          ocr_text: 邮件列表
+          ocr_roi: { x: 80, y: 120, w: 500, h: 200 }
+          fuzzy_threshold: 0.75
+    transitions:
+      - target: lobby
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: click_point
+          point: { x: 100, y: 60 }
+
+  - id: combat_exercise
+    display_name: 实兵演习
+    priority: 12
+    anchors:
+      mode: any_of
+      items:
+        - kind: ocr
+          ocr_text: 实兵演习
+          ocr_roi: { x: 80, y: 40, w: 520, h: 120 }
+          fuzzy_threshold: 0.75
+        - kind: ocr
+          ocr_text: 演习补给
+          ocr_roi: { x: 100, y: 780, w: 1700, h: 240 }
+          fuzzy_threshold: 0.72
+    transitions:
+      - target: lobby
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: click_point
+          point: { x: 100, y: 60 }
+
+  - id: daily_missions
+    display_name: 委托与远航巡录
+    priority: 12
+    anchors:
+      mode: any_of
+      items:
+        - kind: ocr
+          ocr_text: 委托
+          ocr_roi: { x: 80, y: 40, w: 420, h: 120 }
+          fuzzy_threshold: 0.75
+        - kind: ocr
+          ocr_text: 远航巡录
+          ocr_roi: { x: 80, y: 40, w: 520, h: 140 }
+          fuzzy_threshold: 0.72
+    transitions:
+      - target: lobby
+        cost: 1.0
+        wait_ms: 500
+        action:
+          kind: click_point
+          point: { x: 100, y: 60 }

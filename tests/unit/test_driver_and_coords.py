@@ -649,3 +649,125 @@ def test_input_guards_refuse_hwnd_zero_minimized_and_focus_before_send(
     assert rebound_driver.hwnd == 456
     assert rebound_driver._mapper.client_width == 1280
     assert rebound_driver._mapper.client_height == 720
+
+
+def test_adaptive_coordinate_mapper_supports_1440p_1600p_2000p_ultrawide_and_4k(
+    event_bus: EventBus,
+) -> None:
+    # 1. 2560x1440 (1440p 16:9) & 3840x2160 (4K 16:9)
+    m_1440p = CoordinateMapper(2560, 1440, aspect_mode="auto")
+    assert m_1440p.resolution_mode == "native_16_9"
+    assert m_1440p.effective_viewport == (0, 0, 2560, 1440)
+    assert m_1440p.scale_factor == pytest.approx(1.333, abs=0.002)
+
+    m_4k = CoordinateMapper(3840, 2160, aspect_mode="auto")
+    assert m_4k.resolution_mode == "native_16_9"
+    assert m_4k.scale_factor == pytest.approx(2.0, abs=0.001)
+    assert m_4k.to_client(Point(x=960, y=540)) == Point(x=1920, y=1080)
+
+    # 2. 2560x1600 (1600p 16:10 laptop) WITH symmetric top/bottom black bars (80px each)
+    raw_1600p_bars = np.zeros((1600, 2560, 3), dtype=np.uint8)
+    raw_1600p_bars[80:1520, :, :] = 140
+    m_1600p = CoordinateMapper(2560, 1600, aspect_mode="auto")
+    norm_1600p = m_1600p.normalize_frame(raw_1600p_bars)
+    assert norm_1600p.shape == (CANONICAL_HEIGHT, CANONICAL_WIDTH, 3)
+    assert m_1600p.resolution_mode == "letterbox_16_9"
+    assert m_1600p.effective_viewport == (0, 80, 2560, 1440)
+    assert m_1600p.to_client(Point(x=0, y=0)) == Point(x=0, y=80)
+    assert m_1600p.to_client(Point(x=960, y=540)) == Point(x=1280, y=800)
+    assert m_1600p.to_canonical(Point(x=1280, y=800)) == Point(x=960, y=540)
+
+    # 3. 2560x1600 WITHOUT black bars (GPU driver stretched full canvas) -> auto falls back to stretch
+    raw_1600p_full = np.full((1600, 2560, 3), 120, dtype=np.uint8)
+    m_1600p_stretch = CoordinateMapper(2560, 1600, aspect_mode="auto")
+    norm_stretch = m_1600p_stretch.normalize_frame(raw_1600p_full)
+    assert norm_stretch.shape == (CANONICAL_HEIGHT, CANONICAL_WIDTH, 3)
+    assert m_1600p_stretch.resolution_mode == "stretch"
+    assert m_1600p_stretch.effective_viewport == (0, 0, 2560, 1600)
+    assert m_1600p_stretch.to_client(Point(x=0, y=0)) == Point(x=0, y=0)
+
+    # 4. 3000x2000 (2000p 3:2) with letterbox bars -> centered 3000x1688 viewport (156px offset)
+    raw_2000p = np.zeros((2000, 3000, 3), dtype=np.uint8)
+    raw_2000p[156:1844, :, :] = 90
+    m_2000p = CoordinateMapper(3000, 2000, aspect_mode="auto")
+    norm_2000p = m_2000p.normalize_frame(raw_2000p)
+    assert norm_2000p.shape == (CANONICAL_HEIGHT, CANONICAL_WIDTH, 3)
+    assert m_2000p.resolution_mode == "letterbox_16_9"
+    assert m_2000p.effective_viewport == (0, 156, 3000, 1688)
+    assert m_2000p.to_client(Point(x=960, y=0)) == Point(x=1500, y=156)
+
+    # 5. 3440x1440 (21:9 ultrawide) with side pillarbox bars -> centered 2560x1440 (440px offset)
+    raw_21_9 = np.zeros((1440, 3440, 3), dtype=np.uint8)
+    raw_21_9[:, 440:3000, :] = 110
+    m_21_9 = CoordinateMapper(3440, 1440, aspect_mode="auto")
+    norm_21_9 = m_21_9.normalize_frame(raw_21_9)
+    assert norm_21_9.shape == (CANONICAL_HEIGHT, CANONICAL_WIDTH, 3)
+    assert m_21_9.resolution_mode == "pillarbox_16_9"
+    assert m_21_9.effective_viewport == (440, 0, 2560, 1440)
+    assert m_21_9.to_client(Point(x=0, y=540)) == Point(x=440, y=720)
+    assert m_21_9.to_canonical(Point(x=440, y=720)) == Point(x=0, y=540)
+
+    # 6. strict_16_9 mode rejects 1600p
+    m_strict = CoordinateMapper(2560, 1600, aspect_mode="strict_16_9")
+    with pytest.raises(AspectRatioError):
+        m_strict.normalize_frame(raw_1600p_bars)
+
+    # 7. Win32Controller hot-follows resize from 1080p -> 2560x1600 before click() & exposes viewport
+    class _ResizableCapture:
+        def __init__(self) -> None:
+            self.w = 1920
+            self.h = 1080
+
+        def grab(self) -> np.ndarray:
+            arr = np.zeros((self.h, self.w, 3), dtype=np.uint8)
+            if self.w == 2560 and self.h == 1600:
+                arr[80:1520, :, :] = 100
+            else:
+                arr[:, :, :] = 100
+            return arr
+
+        def get_window_info(self) -> WindowInfo:
+            return WindowInfo(
+                hwnd=777,
+                title="GF2",
+                client_width=self.w,
+                client_height=self.h,
+                dpi_aware=True,
+                backend="print_window",
+            )
+
+    cap = _ResizableCapture()
+    sent: list[dict[str, Any]] = []
+    drv = ForegroundHumanizedInput(
+        hwnd=777,
+        mapper=CoordinateMapper(1920, 1080, aspect_mode="auto"),
+        event_bus=event_bus,
+        dry_run=False,
+        send_fn=sent.append,
+        elevation_check_fn=lambda _h: False,
+        is_iconic_fn=lambda _h: False,
+        foreground_hwnd_fn=lambda: 777,
+        focus_window_fn=lambda _h: None,
+        sleep_fn=lambda _s: None,
+        rng=random.Random(1),
+    )
+    ctrl = Win32Controller(
+        cap,
+        drv,
+        CoordinateMapper(1920, 1080, aspect_mode="auto"),
+        event_bus=event_bus,
+        dry_run=False,
+    )
+    # User switches monitor/fullscreen to 2560x1600 mid-session
+    cap.w, cap.h = 2560, 1600
+    norm = ctrl.capture()
+    assert norm.shape == (CANONICAL_HEIGHT, CANONICAL_WIDTH, 3)
+    win_info = ctrl.get_window_info()
+    assert win_info.effective_viewport == (0, 80, 2560, 1440)
+    assert win_info.resolution_mode == "letterbox_16_9"
+    assert win_info.scale_factor == pytest.approx(1.333, abs=0.002)
+
+    ctrl.click(Point(x=960, y=540), jitter_px=0)
+    downs = [e for e in sent if e["kind"] == "mouse_down"]
+    assert len(downs) == 1
+    assert (downs[0]["x"], downs[0]["y"]) == (1280, 800)

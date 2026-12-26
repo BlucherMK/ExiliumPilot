@@ -21,6 +21,9 @@ class WindowInfo(BaseModel):
     dpi_aware: bool = True
     elevated_mismatch: bool = False
     backend: str = "win32"
+    effective_viewport: tuple[int, int, int, int] | None = None
+    scale_factor: float = 1.0
+    resolution_mode: str = "native_16_9"
 
 
 class CaptureBackend(Protocol):

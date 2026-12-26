@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from exilium_pilot.driver.mock import MockScenario, ScenarioMockController
 from exilium_pilot.models.common import AssetValidationError, ServerRegion, TaskOutcome
 from exilium_pilot.models.config import AppConfig, SafetyPolicy
-from exilium_pilot.models.tasks import TaskRequestAdapter
+from exilium_pilot.models.tasks import DailyRoutineConfig, TaskRequestAdapter
 from exilium_pilot.navigation.assets import AssetLoader
 from exilium_pilot.navigation.page_graph import PageGraph
 from exilium_pilot.server.app import build_runtime, create_app
@@ -135,6 +135,59 @@ def run(
         runtime.controller.close()
     if result is None:
         typer.echo("Error: task finished without a result.", err=True)
+        raise typer.Exit(code=1)
+
+    typer.echo(json.dumps(result.model_dump(mode="json"), ensure_ascii=False, indent=2))
+    if result.outcome not in _OK_OUTCOMES:
+        raise typer.Exit(code=1)
+
+
+@app.command("daily")
+def run_daily(
+    preset: Annotated[
+        str | None,
+        typer.Option("--preset", help="Preset ID to run (defaults to the active default preset)."),
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Suppress real input actions.")
+    ] = False,
+    mock: Annotated[
+        bool, typer.Option("--mock", help="Run against ScenarioMockController.")
+    ] = False,
+    scenario: Annotated[
+        Path | None,
+        typer.Option("--scenario", help="Mock scenario YAML path (used with --mock)."),
+    ] = None,
+    assets: Annotated[Path, typer.Option("--assets", help="Assets root directory.")] = Path(
+        "assets"
+    ),
+) -> None:
+    """Run the default or named customizable daily routine preset."""
+    cfg = AppConfig(safety=SafetyPolicy(dry_run=dry_run))
+    runtime = build_runtime(
+        config=cfg,
+        assets_root=assets,
+        mock_mode=mock,
+        scenario_path=scenario,
+    )
+    try:
+        req = runtime.preset_store.resolve_request(DailyRoutineConfig(preset_id=preset))
+    except KeyError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    if runtime.emergency_stop is not None:
+        runtime.emergency_stop.start()
+    try:
+        runtime.runner.start(req)
+        result = runtime.runner.wait_until_idle()
+    finally:
+        runtime.runner.stop()
+        if runtime.emergency_stop is not None:
+            runtime.emergency_stop.stop()
+        runtime.controller.close()
+    if result is None:
+        typer.echo("Error: daily routine finished without a result.", err=True)
         raise typer.Exit(code=1)
 
     typer.echo(json.dumps(result.model_dump(mode="json"), ensure_ascii=False, indent=2))

@@ -403,9 +403,15 @@ def test_cn_asset_pack_schema_validates_cleanly() -> None:
         "battle_prep",
         "battle_active",
         "battle_settlement",
+        "platoon_hub",
+        "dispatch_orders",
+        "shop_hub",
+        "mail_box",
+        "combat_exercise",
+        "daily_missions",
     }
     assert expected_pages.issubset(page_ids)
-    assert len(pages) == 12
+    assert len(pages) == 18
 
     popups = loader.load_popups()
     assert any(p.id == "collapse_piece_warning" and not p.safe for p in popups)
