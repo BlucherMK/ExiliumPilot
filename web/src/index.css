@@ -101,24 +101,43 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Deconstructivist Pure-White Monolith with Hard Offset Shadow */
+/* Deconstructivist Translucent-White Monolith with Tactile Radius & Dual-Layer Offset Collage */
 .decon-card {
-  background-color: var(--color-bg-white);
+  background-color: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(10px);
   border: 2px solid var(--color-bg-black);
-  box-shadow: 6px 6px 0 var(--color-bg-black);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow:
+    6px 6px 0 var(--color-bg-black),
+    12px 12px 0 rgba(242, 100, 25, 0.22);
 }
 
 .decon-card-flat {
-  background-color: var(--color-bg-white);
+  background-color: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(8px);
   border: 2px solid var(--color-bg-black);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 4px 4px 0 rgba(13, 14, 17, 0.14);
 }
 
-/* Deconstructivist Stark Carbon-Black Offset Monolith */
+/* Deconstructivist Stark Carbon-Black Offset Monolith with Dual-Layer Translucent Shadow */
 .decon-monolith {
-  background-color: var(--color-bg-black);
+  background-color: rgba(13, 14, 17, 0.94);
+  backdrop-filter: blur(10px);
   color: var(--color-ink-light);
   border: 2px solid var(--color-bg-black);
-  box-shadow: 6px 6px 0 var(--color-tactical-orange);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow:
+    6px 6px 0 var(--color-tactical-orange),
+    12px 12px 0 rgba(13, 14, 17, 0.16);
+}
+
+/* Oblique translucent shard clip for background deconstructivist collage */
+.decon-shard-clip {
+  clip-path: polygon(8% 0, 100% 0, 92% 100%, 0 100%);
 }
 
 /* Single top-right 45-degree geometric fracture slice */
@@ -129,6 +148,67 @@
 /* Diagonal bottom cut for Boundary Push tactical map header */
 .decon-map-cut {
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 18px), calc(100% - 38px) 100%, 0 100%);
+}
+
+/* Deconstructivist translucent tilted orange backing behind page H1 */
+.decon-heading-wrap {
+  position: relative;
+  display: inline-block;
+  isolation: isolate;
+}
+
+.decon-heading-wrap::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  right: -10px;
+  bottom: 2px;
+  height: 12px;
+  z-index: -1;
+  background-color: rgba(242, 100, 25, 0.28);
+  transform: skewX(-16deg);
+  border-radius: 3px;
+}
+
+/* Smooth GPU stage transitions for translucent collage blocks (explicit properties only) */
+.decon-stage-bg {
+  transition-property: background-color;
+  transition-duration: 460ms;
+  transition-timing-function: var(--ease-snappy);
+}
+
+.decon-stage-block {
+  transition-property: transform, opacity;
+  transition-duration: 520ms;
+  transition-timing-function: var(--ease-snappy);
+  will-change: transform, opacity;
+}
+
+/* Light snappy panel reveal on navigation switch */
+@keyframes decon-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.decon-page-enter {
+  animation: decon-page-in 190ms var(--ease-snappy) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .decon-stage-bg,
+  .decon-stage-block {
+    transition-duration: 0.01ms;
+  }
+
+  .decon-page-enter {
+    animation: none;
+  }
 }
 
 /* Crisp explicit-property snappy mechanical transitions (never transition-all) */
@@ -143,6 +223,7 @@
   background-color: var(--color-tactical-orange);
   color: var(--color-bg-black);
   border: 2px solid var(--color-bg-black);
+  border-radius: 8px;
   box-shadow: 4px 4px 0 var(--color-bg-black);
 }
 
@@ -169,6 +250,7 @@
   background-color: var(--color-bg-black);
   color: var(--color-ink-light);
   border: 2px solid var(--color-bg-black);
+  border-radius: 8px;
 }
 
 .decon-btn-black:hover:not(:disabled) {
@@ -178,9 +260,10 @@
 
 /* Stark White Outlined Button */
 .decon-btn-white {
-  background-color: var(--color-bg-white);
+  background-color: rgba(255, 255, 255, 0.92);
   color: var(--color-bg-black);
   border: 2px solid var(--color-bg-black);
+  border-radius: 8px;
 }
 
 .decon-btn-white:hover:not(:disabled) {

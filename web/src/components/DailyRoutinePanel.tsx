@@ -374,7 +374,7 @@ export function DailyRoutinePanel({
       {/* Deconstructivist Asymmetric Page Header */}
       <header className="flex flex-wrap items-end justify-between gap-4 border-b-2 border-bg-black pb-4">
         <div>
-          <h1 className="text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
+          <h1 className="decon-heading-wrap text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
             每日一条龙
           </h1>
           <p className="mt-1 text-sm text-ink-body">
@@ -406,10 +406,10 @@ export function DailyRoutinePanel({
 
       {feedback && (
         <div
-          className={`border-2 px-4 py-2.5 text-sm font-medium ${
+          className={`rounded-lg border-2 px-4 py-2.5 text-sm font-medium backdrop-blur-sm ${
             feedback.kind === "ok"
-              ? "border-bg-black bg-bg-white text-ink-dark shadow-[4px_4px_0_#16a34a]"
-              : "border-status-danger bg-red-50 text-status-danger shadow-[4px_4px_0_#dc2626]"
+              ? "border-bg-black bg-bg-white/92 text-ink-dark shadow-[4px_4px_0_#16a34a]"
+              : "border-status-danger bg-red-50/95 text-status-danger shadow-[4px_4px_0_#dc2626]"
           }`}
         >
           {feedback.text}
@@ -431,7 +431,7 @@ export function DailyRoutinePanel({
                     key={preset.id}
                     type="button"
                     onClick={() => applyPresetToDraft(preset)}
-                    className={`inline-flex min-h-[34px] items-center gap-1.5 px-3 py-1 text-[13px] font-bold decon-transition ${
+                    className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 py-1 text-[13px] font-bold decon-transition ${
                       selected
                         ? "bg-tactical-orange text-ink-dark"
                         : "bg-bg-charcoal text-ink-light/85 hover:bg-bg-graphite hover:text-ink-light"
@@ -452,7 +452,7 @@ export function DailyRoutinePanel({
                   type="button"
                   disabled={isReadonly || busy}
                   onClick={() => void handleSetDefault()}
-                  className="border border-white/25 bg-bg-charcoal px-2.5 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-tactical-orange hover:text-tactical-orange disabled:opacity-45"
+                  className="rounded-md border border-white/25 bg-bg-charcoal px-2.5 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-tactical-orange hover:text-tactical-orange disabled:opacity-45"
                 >
                   设为默认
                 </button>
@@ -463,7 +463,7 @@ export function DailyRoutinePanel({
                   aria-label="删除方案"
                   disabled={isReadonly || busy}
                   onClick={() => void handleDeletePreset()}
-                  className="inline-flex h-8 w-8 items-center justify-center border border-status-danger/60 text-status-danger-bright decon-transition hover:bg-status-danger hover:text-white disabled:opacity-40"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-status-danger/60 text-status-danger-bright decon-transition hover:bg-status-danger hover:text-white disabled:opacity-40"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -485,7 +485,7 @@ export function DailyRoutinePanel({
                   setDraftName(e.target.value);
                   setDirty(true);
                 }}
-                className="min-w-0 flex-1 border-2 border-bg-black bg-bg-white px-3 py-1.5 text-sm font-semibold text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                className="min-w-0 flex-1 rounded-lg border-2 border-bg-black bg-bg-white px-3 py-1.5 text-sm font-semibold text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
               />
             </label>
 
@@ -559,7 +559,7 @@ export function DailyRoutinePanel({
                                 ),
                               })
                             }
-                            className="w-16 border border-bg-black bg-bg-paper px-2 py-0.5 font-mono text-[13px] font-bold text-ink-dark"
+                            className="w-16 rounded-md border border-bg-black bg-bg-paper px-2 py-0.5 font-mono text-[13px] font-bold text-ink-dark"
                           />
                         </div>
                       )}
@@ -583,7 +583,7 @@ export function DailyRoutinePanel({
                                 },
                               })
                             }
-                            className="border border-bg-black bg-bg-paper px-2 py-0.5 text-[13px] text-ink-dark"
+                            className="rounded-md border border-bg-black bg-bg-paper px-2 py-0.5 text-[13px] text-ink-dark"
                           >
                             {(Object.keys(RESOURCE_LABELS) as ResourceType[]).map(
                               (rt) => (
@@ -618,7 +618,7 @@ export function DailyRoutinePanel({
                                 },
                               })
                             }
-                            className="w-16 border border-bg-black bg-bg-paper px-2 py-0.5 font-mono text-[13px] font-bold text-ink-dark"
+                            className="w-16 rounded-md border border-bg-black bg-bg-paper px-2 py-0.5 font-mono text-[13px] font-bold text-ink-dark"
                           />
                         </div>
                       )}
@@ -633,7 +633,7 @@ export function DailyRoutinePanel({
                             onChange={(e) =>
                               updateStep(idx, { target_page: e.target.value })
                             }
-                            className="w-40 border border-bg-black bg-bg-paper px-2 py-0.5 font-mono text-[13px] text-ink-dark"
+                            className="w-40 rounded-md border border-bg-black bg-bg-paper px-2 py-0.5 font-mono text-[13px] text-ink-dark"
                           />
                           <input
                             type="text"
@@ -648,7 +648,7 @@ export function DailyRoutinePanel({
                                   .filter(Boolean),
                               })
                             }
-                            className="min-w-40 flex-1 border border-bg-black bg-bg-paper px-2 py-0.5 text-[13px] text-ink-dark"
+                            className="min-w-40 flex-1 rounded-md border border-bg-black bg-bg-paper px-2 py-0.5 text-[13px] text-ink-dark"
                           />
                         </div>
                       )}
@@ -662,7 +662,7 @@ export function DailyRoutinePanel({
                       aria-label="上移步骤"
                       disabled={isReadonly || idx === 0}
                       onClick={() => moveStep(idx, -1)}
-                      className="inline-flex h-10 w-10 items-center justify-center border border-rule-soft bg-bg-paper text-ink-dark decon-transition hover:border-bg-black hover:bg-bg-black hover:text-ink-light sm:h-8 sm:w-8 disabled:opacity-30"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-rule-soft bg-bg-paper text-ink-dark decon-transition hover:border-bg-black hover:bg-bg-black hover:text-ink-light sm:h-8 sm:w-8 disabled:opacity-30"
                     >
                       <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     </button>
@@ -671,7 +671,7 @@ export function DailyRoutinePanel({
                       aria-label="下移步骤"
                       disabled={isReadonly || idx === draftSteps.length - 1}
                       onClick={() => moveStep(idx, 1)}
-                      className="inline-flex h-10 w-10 items-center justify-center border border-rule-soft bg-bg-paper text-ink-dark decon-transition hover:border-bg-black hover:bg-bg-black hover:text-ink-light sm:h-8 sm:w-8 disabled:opacity-30"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-rule-soft bg-bg-paper text-ink-dark decon-transition hover:border-bg-black hover:bg-bg-black hover:text-ink-light sm:h-8 sm:w-8 disabled:opacity-30"
                     >
                       <ArrowDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     </button>
@@ -680,7 +680,7 @@ export function DailyRoutinePanel({
                       aria-label="删除步骤"
                       disabled={isReadonly || draftSteps.length <= 1}
                       onClick={() => removeStep(idx)}
-                      className="inline-flex h-10 w-10 items-center justify-center border border-status-danger/40 text-status-danger decon-transition hover:bg-status-danger hover:text-white sm:h-8 sm:w-8 disabled:opacity-30"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-status-danger/40 text-status-danger decon-transition hover:bg-status-danger hover:text-white sm:h-8 sm:w-8 disabled:opacity-30"
                     >
                       <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     </button>
@@ -697,7 +697,7 @@ export function DailyRoutinePanel({
               value={addKind}
               disabled={isReadonly}
               onChange={(e) => setAddKind(e.target.value as DailyStepKind)}
-              className="min-w-44 flex-1 border-2 border-bg-black bg-bg-white px-3 py-1.5 text-[13px] font-medium text-ink-dark focus:border-micro-blue focus:outline-none"
+              className="min-w-44 flex-1 rounded-lg border-2 border-bg-black bg-bg-white px-3 py-1.5 text-[13px] font-medium text-ink-dark focus:border-micro-blue focus:outline-none"
             >
               {STEP_LIBRARY.map((item) => (
                 <option key={item.kind} value={item.kind}>
@@ -750,7 +750,7 @@ export function DailyRoutinePanel({
                   type="button"
                   disabled={isReadonly || busy}
                   onClick={() => void handleStopOrResume("stop")}
-                  className="inline-flex min-h-[44px] items-center gap-2 border-2 border-bg-black bg-status-danger px-6 py-2.5 text-sm font-bold text-white shadow-[4px_4px_0_#0d0e11] decon-transition hover:bg-status-danger-bright disabled:opacity-45"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border-2 border-bg-black bg-status-danger px-6 py-2.5 text-sm font-bold text-white shadow-[4px_4px_0_#0d0e11] decon-transition hover:bg-status-danger-bright disabled:opacity-45"
                 >
                   <Square className="h-4 w-4" />
                   停止当前任务
@@ -807,7 +807,7 @@ export function DailyRoutinePanel({
                   点击左侧「启动一条龙」后，这里会逐项显示每一步的完成情况与耗时。
                 </p>
                 {status?.task.last_result && (
-                  <div className="border-l-4 border-tactical-orange bg-bg-charcoal px-3.5 py-2.5 text-[13px] text-ink-light">
+                  <div className="rounded-r-lg border-l-4 border-tactical-orange bg-bg-charcoal px-3.5 py-2.5 text-[13px] text-ink-light">
                     上次结果：{status.task.last_result.summary}
                   </div>
                 )}

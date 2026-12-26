@@ -12,8 +12,8 @@ import {
 } from "lucide-react";
 
 import { apiClient } from "./api/client";
-import deconTopoLightUrl from "./assets/decon-topo-light.jpg";
 import { DailyRoutinePanel } from "./components/DailyRoutinePanel";
+import { DeconColorStage, type SceneKey } from "./components/DeconColorStage";
 import { LogsSnapshotsPanel } from "./components/LogsSnapshotsPanel";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { TacticalBackdropCanvas } from "./components/TacticalBackdropCanvas";
@@ -22,10 +22,8 @@ import { TaskCenterPanel } from "./components/TaskCenterPanel";
 import { VisionStudioPanel } from "./components/VisionStudioPanel";
 import { useEngineStream } from "./hooks/useEngineStream";
 
-type NavKey = "daily" | "tasks" | "vision" | "logs" | "settings";
-
 const NAV_ITEMS: Array<{
-  key: NavKey;
+  key: SceneKey;
   label: string;
   shortLabel: string;
   icon: typeof ListChecks;
@@ -39,7 +37,7 @@ const NAV_ITEMS: Array<{
 
 export function App() {
   const stream = useEngineStream();
-  const [activeNav, setActiveNav] = useState<NavKey>("daily");
+  const [activeNav, setActiveNav] = useState<SceneKey>("daily");
   const [particlesEnabled, setParticlesEnabled] = useState(true);
   const [stopping, setStopping] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
@@ -136,20 +134,19 @@ export function App() {
               : "已连接 · 待命";
 
   return (
-    <div className="relative flex min-h-full flex-col bg-bg-paper text-ink-dark lg:flex-row">
-      {/* Subtle architectural contour plate anchored top-right */}
-      <img
-        src={deconTopoLightUrl}
-        alt=""
-        aria-hidden="true"
-        className="pointer-events-none fixed top-0 right-0 z-0 h-[440px] w-[780px] max-w-full object-cover object-top opacity-65 select-none"
+    <div className="relative flex min-h-full flex-col text-ink-dark lg:flex-row">
+      {/* Multi-layered translucent Deconstructivist color-block stage (re-composes per module) */}
+      <DeconColorStage scene={activeNav} />
+
+      {/* Scene-reactive Orange + Carbon Black geometric particle canvas */}
+      <TacticalBackdropCanvas
+        enabled={particlesEnabled}
+        scene={activeNav}
+        isRunning={isBusyTask}
       />
 
-      {/* Restrained Orange + Black deconstructivist particle & route canvas */}
-      <TacticalBackdropCanvas enabled={particlesEnabled} />
-
       {/* Left Carbon-Black Tactical Spine (Desktop: 240px fixed; Mobile: compact top bar) */}
-      <aside className="relative z-20 flex shrink-0 flex-col justify-between bg-bg-black text-ink-light lg:sticky lg:top-0 lg:h-screen lg:w-60 lg:border-r-2 lg:border-bg-black">
+      <aside className="relative z-20 flex shrink-0 flex-col justify-between bg-bg-black/96 text-ink-light backdrop-blur-md lg:sticky lg:top-0 lg:h-screen lg:w-60 lg:border-r-2 lg:border-bg-black">
         <div>
           <div className="flex items-center justify-between gap-3 border-b border-white/12 px-4 py-3.5 lg:block lg:px-5 lg:py-5">
             <div className="flex items-center gap-3">
@@ -174,7 +171,7 @@ export function App() {
                 type="button"
                 disabled={isReadonly || stopping}
                 onClick={() => void handleEmergencyStop()}
-                className="inline-flex min-h-[36px] items-center gap-1 bg-status-danger px-3 py-1.5 text-[13px] font-bold text-white decon-transition hover:bg-status-danger-bright disabled:opacity-45"
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-status-danger px-3 py-1.5 text-[13px] font-bold text-white decon-transition hover:bg-status-danger-bright disabled:opacity-45"
               >
                 <OctagonX className="h-4 w-4" />
                 <span>F10</span>
@@ -184,7 +181,7 @@ export function App() {
 
           <nav
             aria-label="主导航"
-            className="grid grid-cols-5 border-b border-white/12 lg:flex lg:flex-col lg:gap-1 lg:border-b-0 lg:p-3"
+            className="grid grid-cols-5 border-b border-white/12 lg:flex lg:flex-col lg:gap-1.5 lg:border-b-0 lg:p-3"
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -195,9 +192,9 @@ export function App() {
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => setActiveNav(item.key)}
-                  className={`flex min-h-[48px] flex-col items-center justify-center gap-1 px-1 py-2 text-center decon-transition lg:min-h-0 lg:flex-row lg:justify-start lg:gap-3 lg:px-3.5 lg:py-3 lg:text-left ${
+                  className={`flex min-h-[48px] flex-col items-center justify-center gap-1 px-1 py-2 text-center decon-transition lg:min-h-0 lg:flex-row lg:justify-start lg:gap-3 lg:rounded-lg lg:px-3.5 lg:py-3 lg:text-left ${
                     active
-                      ? "bg-tactical-orange font-bold text-ink-dark"
+                      ? "bg-tactical-orange font-bold text-ink-dark shadow-[0_0_0_1px_rgba(255,255,255,0.12)]"
                       : "text-ink-light/85 hover:bg-bg-charcoal hover:text-ink-light"
                   }`}
                 >
@@ -215,7 +212,7 @@ export function App() {
         </div>
 
         {/* Compact Switchable Status Bar pinned at Sidebar Bottom */}
-        <div className="border-t border-white/12 bg-bg-charcoal px-4 py-3 lg:space-y-3 lg:p-4">
+        <div className="border-t border-white/12 bg-bg-charcoal/95 px-4 py-3 lg:space-y-3 lg:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="hidden items-center gap-2 text-[13px] font-medium text-ink-light lg:inline-flex">
               <span
@@ -228,7 +225,7 @@ export function App() {
             <div
               role="group"
               aria-label="运行模式切换"
-              className="inline-flex flex-1 border border-white/18 bg-bg-black p-0.5 text-[13px] lg:w-full lg:flex-none"
+              className="inline-flex flex-1 rounded-lg border border-white/18 bg-bg-black p-0.5 text-[13px] lg:w-full lg:flex-none"
             >
               <button
                 type="button"
@@ -237,7 +234,7 @@ export function App() {
                   !stream.status || isReadonly || isBusyTask || switchingMode
                 }
                 onClick={() => void handleSwitchMode(false)}
-                className={`min-h-[36px] flex-1 px-2.5 py-1 font-medium decon-transition sm:min-h-[32px] disabled:opacity-45 ${
+                className={`min-h-[36px] flex-1 rounded-md px-2.5 py-1 font-medium decon-transition sm:min-h-[32px] disabled:opacity-45 ${
                   !mockMode && stream.status
                     ? "bg-ink-light font-bold text-ink-dark"
                     : "text-ink-light-muted hover:text-ink-light"
@@ -252,7 +249,7 @@ export function App() {
                   !stream.status || isReadonly || isBusyTask || switchingMode
                 }
                 onClick={() => void handleSwitchMode(true)}
-                className={`min-h-[36px] flex-1 px-2.5 py-1 font-medium decon-transition sm:min-h-[32px] disabled:opacity-45 ${
+                className={`min-h-[36px] flex-1 rounded-md px-2.5 py-1 font-medium decon-transition sm:min-h-[32px] disabled:opacity-45 ${
                   mockMode && stream.status
                     ? "bg-tactical-orange font-bold text-ink-dark"
                     : "text-ink-light-muted hover:text-ink-light"
@@ -267,7 +264,7 @@ export function App() {
               aria-pressed={particlesEnabled}
               title={particlesEnabled ? "暂停背景粒子" : "开启背景粒子"}
               onClick={() => setParticlesEnabled((v) => !v)}
-              className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 border px-2.5 py-1 text-[13px] decon-transition sm:min-h-[32px] lg:w-full ${
+              className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1 text-[13px] decon-transition sm:min-h-[32px] lg:w-full ${
                 particlesEnabled
                   ? "border-white/25 bg-bg-black text-ink-light hover:border-tactical-orange"
                   : "border-white/12 bg-bg-black/60 text-ink-light-muted hover:text-ink-light"
@@ -287,7 +284,7 @@ export function App() {
                 : "立即停止当前任务 (快捷键 F10)"
             }
             onClick={() => void handleEmergencyStop()}
-            className="hidden min-h-[40px] w-full items-center justify-center gap-2 bg-status-danger px-3 py-2 text-[13px] font-bold text-white decon-transition hover:bg-status-danger-bright disabled:cursor-not-allowed disabled:opacity-45 lg:inline-flex"
+            className="hidden min-h-[40px] w-full items-center justify-center gap-2 rounded-lg bg-status-danger px-3 py-2 text-[13px] font-bold text-white decon-transition hover:bg-status-danger-bright disabled:cursor-not-allowed disabled:opacity-45 lg:inline-flex"
           >
             <OctagonX className="h-4 w-4" />
             <span>{stopping ? "正在停止..." : "紧急停止 (F10)"}</span>
@@ -295,10 +292,10 @@ export function App() {
         </div>
       </aside>
 
-      {/* Right High-Contrast Paper-White Deconstructivist Workspace */}
+      {/* Right High-Contrast Deconstructivist Workspace */}
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         {isReadonly && (
-          <div className="flex items-center gap-2.5 border-b-2 border-bg-black bg-tactical-orange/20 px-5 py-2.5 text-[13px] font-medium text-ink-dark">
+          <div className="flex items-center gap-2.5 border-b-2 border-bg-black bg-tactical-orange/25 px-5 py-2.5 text-[13px] font-medium text-ink-dark backdrop-blur-sm">
             <ShieldAlert className="h-4 w-4 shrink-0 text-tactical-orange-dim" />
             <span>当前为局域网只读模式，启动、停止与修改配置已锁定。</span>
           </div>
@@ -311,7 +308,7 @@ export function App() {
               e.preventDefault();
               stream.applyToken(quickToken);
             }}
-            className="flex flex-wrap items-center gap-3 border-b-2 border-bg-black bg-bg-white px-5 py-3 text-[13px]"
+            className="flex flex-wrap items-center gap-3 border-b-2 border-bg-black bg-bg-white/92 px-5 py-3 text-[13px] backdrop-blur-md"
           >
             <KeyRound className="h-4 w-4 shrink-0 text-tactical-orange" />
             <span className="font-semibold text-ink-dark">
@@ -322,7 +319,7 @@ export function App() {
               value={quickToken}
               onChange={(e) => setQuickToken(e.target.value)}
               placeholder="输入终端显示的 Bearer Token"
-              className="w-64 border-2 border-bg-black bg-bg-paper px-3 py-1.5 font-mono text-[13px] text-ink-dark focus:border-micro-blue focus:outline-none"
+              className="w-64 rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-1.5 font-mono text-[13px] text-ink-dark focus:border-micro-blue focus:outline-none"
             />
             <button
               type="submit"
@@ -334,49 +331,51 @@ export function App() {
         )}
 
         {(bannerError || stream.lastError) && (
-          <div className="border-b-2 border-status-danger bg-red-50 px-5 py-2 font-mono text-[13px] text-status-danger">
+          <div className="border-b-2 border-status-danger bg-red-50/95 px-5 py-2 font-mono text-[13px] text-status-danger">
             {bannerError ?? stream.lastError}
           </div>
         )}
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          {activeNav === "daily" && (
-            <DailyRoutinePanel
-              status={stream.status}
-              onRefreshStatus={stream.refreshStatus}
-              onOpenSettings={() => setActiveNav("settings")}
-            />
-          )}
-          {activeNav === "tasks" && (
-            <TaskCenterPanel
-              status={stream.status}
-              onRefreshStatus={stream.refreshStatus}
-            />
-          )}
-          {activeNav === "vision" && (
-            <VisionStudioPanel
-              status={stream.status}
-              latestFrame={stream.latestFrame}
-            />
-          )}
-          {activeNav === "logs" && (
-            <LogsSnapshotsPanel
-              events={stream.events}
-              onRefreshEvents={stream.refreshEvents}
-              onClearEvents={stream.clearEvents}
-              token={stream.token}
-            />
-          )}
-          {activeNav === "settings" && (
-            <SettingsPanel
-              status={stream.status}
-              connectionState={stream.connectionState}
-              authRequired={stream.authRequired}
-              token={stream.token}
-              onApplyToken={stream.applyToken}
-              onRefreshStatus={stream.refreshStatus}
-            />
-          )}
+          <div key={activeNav} className="decon-page-enter">
+            {activeNav === "daily" && (
+              <DailyRoutinePanel
+                status={stream.status}
+                onRefreshStatus={stream.refreshStatus}
+                onOpenSettings={() => setActiveNav("settings")}
+              />
+            )}
+            {activeNav === "tasks" && (
+              <TaskCenterPanel
+                status={stream.status}
+                onRefreshStatus={stream.refreshStatus}
+              />
+            )}
+            {activeNav === "vision" && (
+              <VisionStudioPanel
+                status={stream.status}
+                latestFrame={stream.latestFrame}
+              />
+            )}
+            {activeNav === "logs" && (
+              <LogsSnapshotsPanel
+                events={stream.events}
+                onRefreshEvents={stream.refreshEvents}
+                onClearEvents={stream.clearEvents}
+                token={stream.token}
+              />
+            )}
+            {activeNav === "settings" && (
+              <SettingsPanel
+                status={stream.status}
+                connectionState={stream.connectionState}
+                authRequired={stream.authRequired}
+                token={stream.token}
+                onApplyToken={stream.applyToken}
+                onRefreshStatus={stream.refreshStatus}
+              />
+            )}
+          </div>
         </main>
       </div>
     </div>

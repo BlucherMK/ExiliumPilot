@@ -183,7 +183,7 @@ export function SettingsPanel({
   return (
     <div className="space-y-6">
       <header className="border-b-2 border-bg-black pb-4">
-        <h1 className="text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
+        <h1 className="decon-heading-wrap text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
           高级设置
         </h1>
         <p className="mt-1 text-sm text-ink-body">
@@ -192,7 +192,7 @@ export function SettingsPanel({
       </header>
 
       {win?.elevated_mismatch && (
-        <div className="flex items-start gap-3 border-2 border-status-danger bg-red-50 px-4 py-3 text-sm text-status-danger">
+        <div className="flex items-start gap-3 rounded-lg border-2 border-status-danger bg-red-50/95 px-4 py-3 text-sm text-status-danger backdrop-blur-sm">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
           <div>
             <p className="font-bold">Windows 权限级别不一致</p>
@@ -213,7 +213,7 @@ export function SettingsPanel({
           <button
             type="button"
             onClick={() => void onRefreshStatus()}
-            className="inline-flex min-h-[34px] items-center gap-1.5 border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-tactical-orange hover:text-tactical-orange"
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-tactical-orange hover:text-tactical-orange"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             刷新窗口
@@ -306,7 +306,7 @@ export function SettingsPanel({
                 setAspectMode(e.target.value as AspectMode);
                 setFormDirty(true);
               }}
-              className="w-full border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm font-medium text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+              className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm font-medium text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
             >
               {ASPECT_MODE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -331,7 +331,7 @@ export function SettingsPanel({
                   setMinGoldReserve(e.target.value);
                   setFormDirty(true);
                 }}
-                className="w-full border-2 border-bg-black bg-bg-paper px-3 py-2 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-2 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
               />
             </label>
 
@@ -349,7 +349,7 @@ export function SettingsPanel({
                   setMaxFarmCycles(e.target.value);
                   setFormDirty(true);
                 }}
-                className="w-full border-2 border-bg-black bg-bg-paper px-3 py-2 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-2 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
               />
             </label>
 
@@ -366,7 +366,7 @@ export function SettingsPanel({
                   setStaminaFloor(e.target.value);
                   setFormDirty(true);
                 }}
-                className="w-full border-2 border-bg-black bg-bg-paper px-3 py-2 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-2 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
               />
             </label>
           </div>
@@ -422,7 +422,7 @@ export function SettingsPanel({
               <button
                 type="submit"
                 disabled={controlsDisabled || saving}
-                className="decon-btn-orange inline-flex min-h-[42px] items-center gap-2 px-6 py-2 text-sm font-black decon-transition disabled:opacity-45"
+                className="decon-btn-orange inline-flex min-h-[42px] items-center gap-2 px-6 py-2 text-sm font-black decon-transition disabled:cursor-not-allowed"
               >
                 <Save className="h-4 w-4" />
                 {saving ? "保存中..." : "保存设置"}
@@ -457,7 +457,7 @@ export function SettingsPanel({
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
             placeholder="仅在局域网其他设备访问时需要填写 Bearer Token"
-            className="flex-1 border-2 border-bg-black bg-bg-paper px-3 py-2 font-mono text-[13px] text-ink-dark focus:border-micro-blue focus:outline-none"
+            className="flex-1 rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-2 font-mono text-[13px] text-ink-dark focus:border-micro-blue focus:outline-none"
           />
           <div className="flex items-center gap-2">
             <button

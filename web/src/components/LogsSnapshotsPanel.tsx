@@ -168,7 +168,7 @@ export function LogsSnapshotsPanel({
   return (
     <div className="space-y-6">
       <header className="border-b-2 border-bg-black pb-4">
-        <h1 className="text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
+        <h1 className="decon-heading-wrap text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
           运行日志
         </h1>
         <p className="mt-1 text-sm text-ink-body">
@@ -191,7 +191,7 @@ export function LogsSnapshotsPanel({
             <div
               role="group"
               aria-label="日志级别过滤"
-              className="inline-flex border border-white/20 bg-bg-charcoal p-0.5 text-[13px]"
+              className="inline-flex rounded-lg border border-white/20 bg-bg-charcoal p-0.5 text-[13px]"
             >
               {(["ALL", "INFO", "WARNING", "ERROR"] as const).map((lvl) => (
                 <button
@@ -199,7 +199,7 @@ export function LogsSnapshotsPanel({
                   type="button"
                   aria-pressed={levelFilter === lvl}
                   onClick={() => setLevelFilter(lvl)}
-                  className={`px-2.5 py-1 font-mono font-bold decon-transition ${
+                  className={`rounded-md px-2.5 py-1 font-mono font-bold decon-transition ${
                     levelFilter === lvl
                       ? "bg-tactical-orange text-ink-dark"
                       : "text-ink-light-muted hover:text-ink-light"
@@ -215,7 +215,7 @@ export function LogsSnapshotsPanel({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="筛选关键词"
-              className="w-40 border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] text-ink-light placeholder:text-ink-light-muted focus:border-micro-blue focus:outline-none"
+              className="w-40 rounded-lg border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] text-ink-light placeholder:text-ink-light-muted focus:border-micro-blue focus:outline-none"
             />
 
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-ink-light">
@@ -231,7 +231,7 @@ export function LogsSnapshotsPanel({
             <button
               type="button"
               onClick={() => void onRefreshEvents()}
-              className="inline-flex items-center gap-1 border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-tactical-orange hover:text-tactical-orange"
+              className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-tactical-orange hover:text-tactical-orange"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               刷新
@@ -240,7 +240,7 @@ export function LogsSnapshotsPanel({
             <button
               type="button"
               onClick={onClearEvents}
-              className="inline-flex items-center gap-1 border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-status-danger hover:text-status-danger-bright"
+              className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-status-danger hover:text-status-danger-bright"
             >
               <Trash2 className="h-3.5 w-3.5" />
               清空
@@ -307,7 +307,7 @@ export function LogsSnapshotsPanel({
         </div>
 
         {snapError && (
-          <div className="m-4 border-2 border-status-danger bg-red-50 px-4 py-2 text-[13px] font-semibold text-status-danger">
+          <div className="m-4 rounded-lg border-2 border-status-danger bg-red-50 px-4 py-2 text-[13px] font-semibold text-status-danger">
             {snapError}
           </div>
         )}
@@ -333,7 +333,7 @@ export function LogsSnapshotsPanel({
                       <button
                         type="button"
                         onClick={() => setSelectedId(snap.id)}
-                        className={`w-full border-2 px-3 py-2.5 text-left decon-transition ${
+                        className={`w-full rounded-lg border-2 px-3 py-2.5 text-left decon-transition ${
                           active
                             ? "border-bg-black bg-tactical-orange font-bold text-ink-dark"
                             : "border-transparent text-ink-body hover:border-bg-black hover:bg-bg-white"
@@ -373,7 +373,7 @@ export function LogsSnapshotsPanel({
                     <p className="font-mono text-[13px] font-bold text-ink-dark">
                       raw.png
                     </p>
-                    <div className="overflow-hidden border-2 border-bg-black bg-bg-black">
+                    <div className="overflow-hidden rounded-lg border-2 border-bg-black bg-bg-black">
                       {rawImgUrl ? (
                         <img
                           src={rawImgUrl}
@@ -395,7 +395,7 @@ export function LogsSnapshotsPanel({
                     <p className="font-mono text-[13px] font-bold text-ink-dark">
                       annotated.png
                     </p>
-                    <div className="overflow-hidden border-2 border-bg-black bg-bg-black">
+                    <div className="overflow-hidden rounded-lg border-2 border-bg-black bg-bg-black">
                       {annotatedImgUrl ? (
                         <img
                           src={annotatedImgUrl}
@@ -431,7 +431,7 @@ export function LogsSnapshotsPanel({
                       </button>
                     )}
                   </div>
-                  <pre className="max-h-56 overflow-auto border-2 border-bg-black bg-bg-black p-3 font-mono text-[13px] leading-relaxed text-ink-light">
+                  <pre className="max-h-56 overflow-auto rounded-lg border-2 border-bg-black bg-bg-black p-3 font-mono text-[13px] leading-relaxed text-ink-light">
                     {selectedSnapshot.state
                       ? JSON.stringify(selectedSnapshot.state, null, 2)
                       : "无 state.json"}

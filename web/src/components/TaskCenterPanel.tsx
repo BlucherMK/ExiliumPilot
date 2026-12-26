@@ -260,7 +260,7 @@ export function TaskCenterPanel({
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4 border-b-2 border-bg-black pb-0">
         <div className="space-y-3">
-          <h1 className="text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
+          <h1 className="decon-heading-wrap text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
             养成与刷本
           </h1>
 
@@ -310,10 +310,10 @@ export function TaskCenterPanel({
         </div>
 
         {isRunning && (
-          <p className="mb-2.5 inline-flex items-center gap-2 border-2 border-bg-black bg-bg-black px-3 py-1 font-mono text-[13px] font-bold text-ink-light">
+          <p className="mb-2.5 inline-flex items-center gap-2 rounded-full border-2 border-bg-black bg-bg-black px-3.5 py-1 font-mono text-[13px] font-bold text-ink-light">
             <span
               aria-hidden="true"
-              className="h-2 w-2 bg-tactical-orange"
+              className="h-2 w-2 rounded-full bg-tactical-orange"
             />
             运行中：{status?.task.current_task ?? "active"}
           </p>
@@ -322,10 +322,10 @@ export function TaskCenterPanel({
 
       {feedback && (
         <div
-          className={`border-2 px-4 py-2.5 text-sm font-medium ${
+          className={`rounded-lg border-2 px-4 py-2.5 text-sm font-medium backdrop-blur-sm ${
             feedback.kind === "ok"
-              ? "border-bg-black bg-bg-white text-ink-dark shadow-[4px_4px_0_#16a34a]"
-              : "border-status-danger bg-red-50 text-status-danger shadow-[4px_4px_0_#dc2626]"
+              ? "border-bg-black bg-bg-white/92 text-ink-dark shadow-[4px_4px_0_#16a34a]"
+              : "border-status-danger bg-red-50/95 text-status-danger shadow-[4px_4px_0_#dc2626]"
           }`}
         >
           {feedback.text}
@@ -348,7 +348,7 @@ export function TaskCenterPanel({
                 type="button"
                 disabled={isReadonly}
                 onClick={addGoal}
-                className="inline-flex min-h-[34px] items-center gap-1.5 border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-tactical-orange hover:text-tactical-orange disabled:opacity-45"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-white/25 bg-bg-charcoal px-3 py-1 text-[13px] font-semibold text-ink-light decon-transition hover:border-tactical-orange hover:text-tactical-orange disabled:opacity-45"
               >
                 <Plus className="h-4 w-4" />
                 添加人形
@@ -378,7 +378,7 @@ export function TaskCenterPanel({
                         onChange={(e) =>
                           updateGoal(goal.uid, { doll_name: e.target.value })
                         }
-                        className="w-full border-2 border-bg-black bg-bg-paper px-3 py-1.5 text-sm font-semibold text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                        className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-1.5 text-sm font-semibold text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
                       />
                     </div>
 
@@ -396,7 +396,7 @@ export function TaskCenterPanel({
                               Number.parseInt(e.target.value, 10) || 1,
                           })
                         }
-                        className="w-full border-2 border-bg-black bg-bg-paper px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums text-tactical-orange-dim focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                        className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums text-tactical-orange-dim focus:border-micro-blue focus:outline-none disabled:opacity-50"
                       />
                     </label>
 
@@ -421,7 +421,7 @@ export function TaskCenterPanel({
                         aria-label="上移优先级"
                         disabled={isReadonly || idx === 0}
                         onClick={() => moveGoal(idx, -1)}
-                        className="inline-flex h-10 w-10 items-center justify-center border border-rule-soft bg-bg-paper text-ink-dark decon-transition hover:border-bg-black hover:bg-bg-black hover:text-ink-light sm:h-8 sm:w-8 disabled:opacity-30"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-rule-soft bg-bg-paper text-ink-dark decon-transition hover:border-bg-black hover:bg-bg-black hover:text-ink-light sm:h-8 sm:w-8 disabled:opacity-30"
                       >
                         <ArrowUp className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       </button>
@@ -430,7 +430,7 @@ export function TaskCenterPanel({
                         aria-label="下移优先级"
                         disabled={isReadonly || idx === goals.length - 1}
                         onClick={() => moveGoal(idx, 1)}
-                        className="inline-flex h-10 w-10 items-center justify-center border border-rule-soft bg-bg-paper text-ink-dark decon-transition hover:border-bg-black hover:bg-bg-black hover:text-ink-light sm:h-8 sm:w-8 disabled:opacity-30"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-rule-soft bg-bg-paper text-ink-dark decon-transition hover:border-bg-black hover:bg-bg-black hover:text-ink-light sm:h-8 sm:w-8 disabled:opacity-30"
                       >
                         <ArrowDown className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       </button>
@@ -439,7 +439,7 @@ export function TaskCenterPanel({
                         aria-label="移除目标"
                         disabled={isReadonly}
                         onClick={() => removeGoal(goal.uid)}
-                        className="inline-flex h-10 w-10 items-center justify-center border border-status-danger/40 text-status-danger decon-transition hover:bg-status-danger hover:text-white sm:h-8 sm:w-8 disabled:opacity-30"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-status-danger/40 text-status-danger decon-transition hover:bg-status-danger hover:text-white sm:h-8 sm:w-8 disabled:opacity-30"
                       >
                         <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       </button>
@@ -459,7 +459,7 @@ export function TaskCenterPanel({
                   value={batchRuns}
                   disabled={isReadonly}
                   onChange={(e) => setBatchRuns(e.target.value)}
-                  className="w-20 border-2 border-bg-black bg-bg-white px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                  className="w-20 rounded-lg border-2 border-bg-black bg-bg-white px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
                 />
               </label>
 
@@ -604,7 +604,7 @@ export function TaskCenterPanel({
                 onChange={(e) =>
                   setResourceType(e.target.value as ResourceType)
                 }
-                className="w-full border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm font-medium text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm font-medium text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
               >
                 {RESOURCE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -624,7 +624,7 @@ export function TaskCenterPanel({
                 value={subCategory}
                 disabled={isReadonly}
                 onChange={(e) => setSubCategory(e.target.value)}
-                className="w-full border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
               />
               <span className="block text-[13px] text-ink-muted">
                 V1 沿用当前选中档位，精细切档将在后续版本支持
@@ -653,7 +653,7 @@ export function TaskCenterPanel({
                     value={customTier}
                     disabled={isReadonly}
                     onChange={(e) => setCustomTier(e.target.value)}
-                    className="w-24 border-2 border-bg-black bg-bg-paper px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                    className="w-24 rounded-lg border-2 border-bg-black bg-bg-paper px-2.5 py-1.5 font-mono text-sm font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
                   />
                 )}
               </div>
@@ -671,7 +671,7 @@ export function TaskCenterPanel({
                     e.target.value as "sweep_preferred" | "auto_battle_only",
                   )
                 }
-                className="w-full border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm font-medium text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm font-medium text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
               >
                 <option value="sweep_preferred">优先扫荡 / 自律一键完成</option>
                 <option value="auto_battle_only">进入实战托管内置 AUTO</option>
@@ -690,7 +690,7 @@ export function TaskCenterPanel({
                     e.target.value as "supply_hub" | "source_jump",
                   )
                 }
-                className="w-full border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm font-medium text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
+                className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-2 text-sm font-medium text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-50"
               >
                 <option value="supply_hub">从主界面自动前往补给本</option>
                 <option value="source_jump">已在关卡页直接开刷</option>

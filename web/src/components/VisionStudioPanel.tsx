@@ -466,7 +466,7 @@ export function VisionStudioPanel({
   return (
     <div className="space-y-5">
       <header className="border-b-2 border-bg-black pb-4">
-        <h1 className="text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
+        <h1 className="decon-heading-wrap text-2xl font-black tracking-tight text-ink-dark sm:text-3xl">
           画面校准
         </h1>
         <p className="mt-1 text-sm text-ink-body">
@@ -486,7 +486,7 @@ export function VisionStudioPanel({
                 : undefined
             }
             onClick={() => void handleCapture()}
-            className="decon-btn-orange inline-flex min-h-[38px] items-center gap-2 px-4 py-1.5 text-[13px] font-black decon-transition disabled:opacity-45"
+            className="decon-btn-orange inline-flex min-h-[38px] items-center gap-2 px-4 py-1.5 text-[13px] font-black decon-transition disabled:cursor-not-allowed"
           >
             <Camera className="h-4 w-4" />
             {capturing ? "抓帧中..." : isBusyTask ? "任务运行中" : "抓取游戏画面"}
@@ -525,7 +525,7 @@ export function VisionStudioPanel({
             type="button"
             aria-pressed={showAnnotations}
             onClick={() => setShowAnnotations((v) => !v)}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 border-2 border-bg-black px-3.5 py-1.5 text-[13px] font-bold decon-transition ${
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border-2 border-bg-black px-3.5 py-1.5 text-[13px] font-bold decon-transition ${
               showAnnotations
                 ? "bg-bg-black text-ink-light"
                 : "bg-bg-white text-ink-dark"
@@ -552,17 +552,17 @@ export function VisionStudioPanel({
       </div>
 
       {isBusyTask && (
-        <div className="border-2 border-bg-black bg-tactical-orange/20 px-4 py-2.5 text-[13px] font-semibold text-ink-dark">
+        <div className="rounded-lg border-2 border-bg-black bg-tactical-orange/22 px-4 py-2.5 text-[13px] font-semibold text-ink-dark backdrop-blur-sm">
           任务运行中已暂停主动抓帧；如需查看画面请等待任务停止，或直接载入实时画面。
         </div>
       )}
 
       {message && (
         <div
-          className={`border-2 px-4 py-2.5 text-[13px] font-semibold ${
+          className={`rounded-lg border-2 px-4 py-2.5 text-[13px] font-semibold backdrop-blur-sm ${
             message.kind === "ok"
-              ? "border-bg-black bg-bg-white text-ink-dark shadow-[4px_4px_0_#16a34a]"
-              : "border-status-danger bg-red-50 text-status-danger shadow-[4px_4px_0_#dc2626]"
+              ? "border-bg-black bg-bg-white/92 text-ink-dark shadow-[4px_4px_0_#16a34a]"
+              : "border-status-danger bg-red-50/95 text-status-danger shadow-[4px_4px_0_#dc2626]"
           }`}
         >
           {message.text}
@@ -624,7 +624,7 @@ export function VisionStudioPanel({
               </p>
             </div>
 
-            <div className="border-2 border-bg-black bg-bg-black px-3 py-2 font-mono text-[13px] font-bold tabular-nums text-tactical-orange">
+            <div className="rounded-lg border-2 border-bg-black bg-bg-black px-3 py-2 font-mono text-[13px] font-bold tabular-nums text-tactical-orange">
               {selection
                 ? `[${selection.x}, ${selection.y}, ${selection.w}, ${selection.h}]`
                 : "尚未框选"}
@@ -659,7 +659,7 @@ export function VisionStudioPanel({
                     placeholder="-"
                     disabled={!selection}
                     onChange={(e) => updateRoiField(field, e.target.value)}
-                    className="w-full border-2 border-bg-black bg-bg-paper px-2 py-1 font-mono text-[13px] font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-40"
+                    className="w-full rounded-md border-2 border-bg-black bg-bg-paper px-2 py-1 font-mono text-[13px] font-bold tabular-nums text-ink-dark focus:border-micro-blue focus:outline-none disabled:opacity-40"
                   />
                 </label>
               ))}
@@ -676,7 +676,7 @@ export function VisionStudioPanel({
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
                 placeholder="buttons/start_battle"
-                className="w-full border-2 border-bg-black bg-bg-paper px-3 py-1.5 font-mono text-[13px] text-ink-dark focus:border-micro-blue focus:outline-none"
+                className="w-full rounded-lg border-2 border-bg-black bg-bg-paper px-3 py-1.5 font-mono text-[13px] text-ink-dark focus:border-micro-blue focus:outline-none"
               />
             </label>
 
@@ -704,7 +704,7 @@ export function VisionStudioPanel({
               type="button"
               disabled={isReadonly || !selection || !imageB64 || saving}
               onClick={() => void handleSaveTemplate()}
-              className="decon-btn-orange inline-flex min-h-[42px] w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-black decon-transition disabled:opacity-45"
+              className="decon-btn-orange inline-flex min-h-[42px] w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-black decon-transition disabled:cursor-not-allowed"
             >
               <Save className="h-4 w-4" />
               {saving ? "保存中..." : "保存按钮模板"}
@@ -735,7 +735,7 @@ export function VisionStudioPanel({
                   )}
                 </button>
               </div>
-              <pre className="max-h-48 overflow-auto border-2 border-bg-black bg-bg-black p-2.5 font-mono text-[13px] leading-relaxed text-ink-light">
+              <pre className="max-h-48 overflow-auto rounded-lg border-2 border-bg-black bg-bg-black p-2.5 font-mono text-[13px] leading-relaxed text-ink-light">
                 {savedResult.yaml_snippet}
               </pre>
             </div>
