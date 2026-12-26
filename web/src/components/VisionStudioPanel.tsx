@@ -21,6 +21,7 @@ import {
   type TemplateSaveResponse,
   type WsFrameData,
 } from "../api/client";
+import { HoloSurface } from "./HoloSurface";
 import { ReticleCorners } from "./TacticalIcons";
 
 const CANONICAL_W = 1920;
@@ -38,9 +39,9 @@ function clamp(val: number, min: number, max: number): number {
 }
 
 function annotationColor(ann: DebugAnnotation): string {
-  if (ann.kind === "click") return "#f26c1d";
-  if (ann.kind === "roi") return "#2ed3ea";
-  return ann.matched ? "#2cc98e" : "#ef4444";
+  if (ann.kind === "click") return "#ff7a1f";
+  if (ann.kind === "roi") return "#22d3ee";
+  return ann.matched ? "#34d399" : "#f87171";
 }
 
 function drawTacticalTag(
@@ -57,7 +58,7 @@ function drawTacticalTag(
   const lx = clamp(x, 0, CANONICAL_W - width);
   const ly = y - height >= 0 ? y - height : y + 2;
 
-  ctx.fillStyle = "rgba(14, 16, 19, 0.92)";
+  ctx.fillStyle = "rgba(5, 8, 15, 0.9)";
   ctx.fillRect(lx, ly, width, height);
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.5;
@@ -112,12 +113,23 @@ export function VisionStudioPanel({
     if (!ctx) return;
 
     ctx.clearRect(0, 0, CANONICAL_W, CANONICAL_H);
-    ctx.fillStyle = "#0e1013";
+    ctx.fillStyle = "#060b16";
     ctx.fillRect(0, 0, CANONICAL_W, CANONICAL_H);
 
-    // GF2 optical calibration bench grid when no frame is loaded
+    // Holographic curved optical calibration bench when no frame is loaded
     if (!loadedImageRef.current) {
-      ctx.strokeStyle = "rgba(57, 66, 80, 0.42)";
+      const cx = CANONICAL_W / 2;
+      const cy = CANONICAL_H / 2;
+
+      const bgGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, 780);
+      bgGrad.addColorStop(0, "rgba(34, 211, 238, 0.10)");
+      bgGrad.addColorStop(0.55, "rgba(11, 17, 30, 0.45)");
+      bgGrad.addColorStop(1, "rgba(5, 8, 15, 0.95)");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, CANONICAL_W, CANONICAL_H);
+
+      // Subtle optical grid
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
       ctx.lineWidth = 1;
       for (let x = 0; x <= CANONICAL_W; x += 120) {
         ctx.beginPath();
@@ -132,30 +144,56 @@ export function VisionStudioPanel({
         ctx.stroke();
       }
 
-      // Optical center reticle
-      const cx = CANONICAL_W / 2;
-      const cy = CANONICAL_H / 2;
-      ctx.strokeStyle = "rgba(242, 108, 29, 0.45)";
+      // Concentric curved radar arcs
+      const rings = [120, 240, 380];
+      rings.forEach((r, idx) => {
+        ctx.save();
+        ctx.strokeStyle =
+          idx === 1 ? "rgba(255, 122, 31, 0.25)" : "rgba(34, 211, 238, 0.22)";
+        ctx.lineWidth = idx === 0 ? 2 : 1.5;
+        if (idx === 2) ctx.setLineDash([12, 16]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // Flowing harmonic guide curves across calibration plane
+      ctx.save();
+      const waveGrad = ctx.createLinearGradient(0, 0, CANONICAL_W, 0);
+      waveGrad.addColorStop(0, "rgba(34, 211, 238, 0)");
+      waveGrad.addColorStop(0.5, "rgba(34, 211, 238, 0.35)");
+      waveGrad.addColorStop(1, "rgba(255, 122, 31, 0)");
+      ctx.strokeStyle = waveGrad;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(cx - 48, cy);
-      ctx.lineTo(cx - 14, cy);
-      ctx.moveTo(cx + 14, cy);
-      ctx.lineTo(cx + 48, cy);
-      ctx.moveTo(cx, cy - 48);
-      ctx.lineTo(cx, cy - 14);
-      ctx.moveTo(cx, cy + 14);
-      ctx.lineTo(cx, cy + 48);
+      ctx.moveTo(0, cy + 130);
+      ctx.bezierCurveTo(640, cy - 160, 1280, cy + 160, CANONICAL_W, cy - 120);
+      ctx.stroke();
+      ctx.restore();
+
+      // Optical center reticle
+      ctx.strokeStyle = "rgba(34, 211, 238, 0.72)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 56, cy);
+      ctx.lineTo(cx - 18, cy);
+      ctx.moveTo(cx + 18, cy);
+      ctx.lineTo(cx + 56, cy);
+      ctx.moveTo(cx, cy - 56);
+      ctx.lineTo(cx, cy - 18);
+      ctx.moveTo(cx, cy + 18);
+      ctx.lineTo(cx, cy + 56);
       ctx.stroke();
 
-      ctx.fillStyle = "#b4bcc8";
+      ctx.fillStyle = "#cbd5e1";
       ctx.font = '26px "Segoe UI", "Microsoft YaHei", sans-serif';
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(
         "点击「抓取实机画面」或「导入离线截图」开始 1920×1080 光学标定",
         cx,
-        cy + 92,
+        cy + 168,
       );
       ctx.textAlign = "left";
       return;
@@ -168,7 +206,7 @@ export function VisionStudioPanel({
         const color = annotationColor(ann);
         if (ann.roi) {
           ctx.save();
-          ctx.strokeStyle = "#2ed3ea";
+          ctx.strokeStyle = "#22d3ee";
           ctx.lineWidth = 2;
           ctx.setLineDash([8, 6]);
           ctx.strokeRect(ann.roi.x, ann.roi.y, ann.roi.w, ann.roi.h);
@@ -193,14 +231,14 @@ export function VisionStudioPanel({
 
     if (selection) {
       ctx.save();
-      ctx.fillStyle = "rgba(242, 108, 29, 0.16)";
+      ctx.fillStyle = "rgba(255, 122, 31, 0.16)";
       ctx.fillRect(selection.x, selection.y, selection.w, selection.h);
-      ctx.strokeStyle = "#f26c1d";
+      ctx.strokeStyle = "#ff7a1f";
       ctx.lineWidth = 3;
       ctx.strokeRect(selection.x, selection.y, selection.w, selection.h);
 
       const tick = 16;
-      ctx.strokeStyle = "#ff8533";
+      ctx.strokeStyle = "#22d3ee";
       ctx.lineWidth = 5;
       const x1 = selection.x;
       const y1 = selection.y;
@@ -226,7 +264,7 @@ export function VisionStudioPanel({
         `ROI [${selection.x}, ${selection.y}, ${selection.w}, ${selection.h}]`,
         selection.x,
         selection.y,
-        "#ff8533",
+        "#ff9b4a",
       );
       ctx.restore();
     }
@@ -451,14 +489,20 @@ export function VisionStudioPanel({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      setMessage({ kind: "error", text: "剪贴板写入受限，请直接手动复制下方 YAML" });
+      setMessage({
+        kind: "error",
+        text: "剪贴板写入受限，请直接手动复制下方 YAML",
+      });
     }
   };
 
   return (
     <div className="space-y-4">
-      {/* Calibration Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border border-border-subtle bg-bg-panel px-4 py-3">
+      {/* Frosted Glass Calibration Toolbar */}
+      <HoloSurface
+        as="div"
+        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+      >
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
@@ -469,7 +513,7 @@ export function VisionStudioPanel({
                 : undefined
             }
             onClick={() => void handleCapture()}
-            className="chamfer-btn inline-flex items-center gap-2 bg-elmo-orange px-4 py-2 text-[13px] font-semibold text-bg-base tactical-transition hover:bg-elmo-orange-bright disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-gradient-to-r from-optical-cyan to-optical-sky px-4 py-2 text-[13px] font-semibold text-bg-base shadow-[0_0_20px_-4px_rgba(34,211,238,0.65)] tactical-transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Camera className="h-4 w-4" />
             {capturing ? "抓帧中..." : isBusyTask ? "任务运行中" : "抓取实机画面"}
@@ -478,7 +522,7 @@ export function VisionStudioPanel({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 border border-border-strong bg-bg-elevated px-3.5 py-2 text-[13px] font-medium text-ink-primary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-3.5 py-2 text-[13px] font-medium text-ink-primary tactical-transition hover:border-optical-cyan/60 hover:bg-optical-cyan/10 hover:text-optical-cyan"
           >
             <Upload className="h-4 w-4" />
             导入离线截图
@@ -495,7 +539,7 @@ export function VisionStudioPanel({
             <button
               type="button"
               onClick={handleUseStreamFrame}
-              className="inline-flex items-center gap-1.5 border border-optical-cyan/45 bg-optical-cyan/10 px-3.5 py-2 text-[13px] font-medium text-optical-cyan tactical-transition hover:bg-optical-cyan/20"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-optical-cyan/45 bg-optical-cyan/12 px-3.5 py-2 text-[13px] font-medium text-optical-cyan tactical-transition hover:bg-optical-cyan/22"
             >
               <Radio className="h-4 w-4" />
               载入实时流帧
@@ -508,10 +552,10 @@ export function VisionStudioPanel({
             type="button"
             aria-pressed={showAnnotations}
             onClick={() => setShowAnnotations((v) => !v)}
-            className={`inline-flex items-center gap-1.5 border px-3.5 py-2 text-[13px] font-medium tactical-transition ${
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[13px] font-medium tactical-transition ${
               showAnnotations
-                ? "border-status-ok/50 bg-status-ok/12 text-status-ok"
-                : "border-border-strong bg-bg-elevated text-ink-secondary"
+                ? "border-status-ok/45 bg-status-ok/12 text-status-ok"
+                : "border-white/15 bg-white/[0.04] text-ink-secondary"
             }`}
           >
             {showAnnotations ? (
@@ -526,36 +570,36 @@ export function VisionStudioPanel({
             type="button"
             disabled={!selection}
             onClick={() => setSelection(null)}
-            className="inline-flex items-center gap-1.5 border border-border-strong bg-bg-elevated px-3.5 py-2 text-[13px] text-ink-secondary tactical-transition hover:text-ink-primary disabled:opacity-40"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-2 text-[13px] text-ink-secondary tactical-transition hover:text-ink-primary disabled:opacity-40"
           >
             <Eraser className="h-4 w-4" />
             清除选区
           </button>
         </div>
-      </div>
+      </HoloSurface>
 
       {isBusyTask && (
-        <div className="border-l-4 border-elmo-orange bg-elmo-orange/10 px-4 py-2.5 text-[13px] text-ink-primary">
+        <div className="rounded-xl border border-elmo-orange/40 bg-elmo-orange/12 px-4 py-2.5 text-[13px] text-ink-primary backdrop-blur-md">
           任务执行中：已临时锁定主动抓帧以避免争用 OCR 管线；如需查看当前识别画面，请点击「载入实时流帧」或等待任务结束后再抓帧。
         </div>
       )}
 
       {message && (
         <div
-          className={`border-l-4 px-4 py-2.5 text-[13px] ${
+          className={`rounded-xl border px-4 py-2.5 text-[13px] backdrop-blur-md ${
             message.kind === "ok"
-              ? "border-status-ok bg-status-ok/10 text-emerald-200"
-              : "border-status-danger bg-status-danger/12 text-red-200"
+              ? "border-status-ok/40 bg-status-ok/12 text-emerald-200"
+              : "border-status-danger/40 bg-status-danger/12 text-red-200"
           }`}
         >
           {message.text}
         </div>
       )}
 
-      {/* Optical Reticle Canvas + Inspector */}
+      {/* Optical Reticle Canvas + Holographic ROI Inspector */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div className="space-y-2.5 xl:col-span-9">
-          <div className="relative overflow-hidden border border-border-strong bg-bg-recessed">
+        <div className="space-y-3 xl:col-span-9">
+          <div className="relative overflow-hidden rounded-2xl border border-optical-cyan/25 bg-[#060b16]/90 shadow-[0_0_40px_-14px_rgba(34,211,238,0.28)]">
             <ReticleCorners />
             <canvas
               ref={canvasRef}
@@ -571,28 +615,42 @@ export function VisionStudioPanel({
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border border-border-subtle bg-bg-panel px-4 py-2 font-mono text-[13px] tabular-nums text-ink-secondary">
+          <HoloSurface
+            as="div"
+            className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 font-mono text-[13px] tabular-nums text-ink-secondary"
+          >
             <div className="flex flex-wrap items-center gap-4">
               <span>
-                来源：<strong className="uppercase text-ink-primary">{frameSource}</strong>
+                来源：
+                <strong className="uppercase text-ink-primary">
+                  {frameSource}
+                </strong>
               </span>
               <span>
                 识别页：<strong className="text-optical-cyan">{pageId}</strong>
-                {confidence !== null ? ` (${(confidence * 100).toFixed(1)}%)` : ""}
+                {confidence !== null
+                  ? ` (${(confidence * 100).toFixed(1)}%)`
+                  : ""}
               </span>
               <span>标注数：{annotations.length}</span>
             </div>
             <div className="flex items-center gap-1.5">
               <Crosshair className="h-4 w-4 text-elmo-orange" />
               <span>
-                {cursorPt ? `[${cursorPt.x}, ${cursorPt.y}]` : "[-, -]"} / 1920×1080
+                {cursorPt ? `[${cursorPt.x}, ${cursorPt.y}]` : "[-, -]"} /
+                1920×1080
               </span>
             </div>
-          </div>
+          </HoloSurface>
         </div>
 
         {/* Right ROI Inspector */}
-        <aside className="flex flex-col divide-y divide-border-subtle border border-border-subtle bg-bg-panel xl:col-span-3">
+        <HoloSurface
+          as="aside"
+          beam={Boolean(selection)}
+          beamTone="orange"
+          className="flex flex-col divide-y divide-white/[0.08] overflow-hidden xl:col-span-3"
+        >
           <div className="space-y-3 p-4">
             <div>
               <h2 className="text-sm font-semibold text-ink-primary">
@@ -603,7 +661,7 @@ export function VisionStudioPanel({
               </p>
             </div>
 
-            <div className="border border-border-subtle bg-bg-recessed px-3 py-2 font-mono text-[13px] font-semibold tabular-nums text-elmo-orange-bright">
+            <div className="rounded-xl border border-white/10 bg-bg-recessed/80 px-3 py-2 font-mono text-[13px] font-semibold tabular-nums text-elmo-orange-bright">
               {selection
                 ? `[${selection.x}, ${selection.y}, ${selection.w}, ${selection.h}]`
                 : "尚未框选区域"}
@@ -638,7 +696,7 @@ export function VisionStudioPanel({
                     placeholder="-"
                     disabled={!selection}
                     onChange={(e) => updateRoiField(field, e.target.value)}
-                    className="w-full border border-border-strong bg-bg-recessed px-2 py-1 font-mono text-[13px] tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:opacity-40"
+                    className="w-full rounded-lg border border-white/15 bg-bg-recessed/80 px-2 py-1 font-mono text-[13px] tabular-nums text-ink-primary focus:border-optical-cyan focus:outline-none disabled:opacity-40"
                   />
                 </label>
               ))}
@@ -655,7 +713,7 @@ export function VisionStudioPanel({
                 value={templateName}
                 onChange={(e) => setTemplateName(e.target.value)}
                 placeholder="buttons/start_battle"
-                className="w-full border border-border-strong bg-bg-recessed px-3 py-1.5 font-mono text-[13px] text-ink-primary focus:border-elmo-orange focus:outline-none"
+                className="w-full rounded-xl border border-white/15 bg-bg-recessed/80 px-3 py-1.5 font-mono text-[13px] text-ink-primary focus:border-optical-cyan focus:outline-none"
               />
               <span className="block text-[13px] text-ink-muted">
                 允许字母、数字、下划线、连字符与斜杠
@@ -665,7 +723,7 @@ export function VisionStudioPanel({
             <label className="block space-y-1.5">
               <div className="flex items-center justify-between text-[13px]">
                 <span className="text-ink-secondary">匹配置信阈值</span>
-                <span className="font-mono font-semibold tabular-nums text-elmo-orange-bright">
+                <span className="font-mono font-semibold tabular-nums text-optical-cyan">
                   {threshold.toFixed(2)}
                 </span>
               </div>
@@ -675,8 +733,10 @@ export function VisionStudioPanel({
                 max={0.99}
                 step={0.01}
                 value={threshold}
-                onChange={(e) => setThreshold(Number.parseFloat(e.target.value))}
-                className="w-full accent-elmo-orange"
+                onChange={(e) =>
+                  setThreshold(Number.parseFloat(e.target.value))
+                }
+                className="w-full accent-optical-cyan"
               />
             </label>
 
@@ -684,7 +744,7 @@ export function VisionStudioPanel({
               type="button"
               disabled={isReadonly || !selection || !imageB64 || saving}
               onClick={() => void handleSaveTemplate()}
-              className="chamfer-btn inline-flex w-full items-center justify-center gap-2 bg-elmo-orange px-4 py-2.5 text-sm font-semibold text-bg-base tactical-transition hover:bg-elmo-orange-bright disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-elmo-orange to-elmo-orange-bright px-4 py-2.5 text-sm font-semibold text-bg-base shadow-[0_0_22px_-4px_rgba(255,122,31,0.65)] tactical-transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Save className="h-4 w-4" />
               {saving ? "保存中..." : "保存模板 PNG"}
@@ -700,7 +760,7 @@ export function VisionStudioPanel({
                 <button
                   type="button"
                   onClick={() => void handleCopyYaml()}
-                  className="inline-flex shrink-0 items-center gap-1 border border-border-strong bg-bg-elevated px-2.5 py-1 text-[13px] text-ink-primary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1 text-[13px] text-ink-primary tactical-transition hover:border-optical-cyan hover:text-optical-cyan"
                 >
                   {copied ? (
                     <>
@@ -715,12 +775,12 @@ export function VisionStudioPanel({
                   )}
                 </button>
               </div>
-              <pre className="max-h-48 overflow-auto border border-border-subtle bg-bg-recessed p-2.5 font-mono text-[13px] leading-relaxed text-ink-secondary">
+              <pre className="max-h-48 overflow-auto rounded-xl border border-white/10 bg-bg-recessed/80 p-2.5 font-mono text-[13px] leading-relaxed text-ink-secondary">
                 {savedResult.yaml_snippet}
               </pre>
             </div>
           )}
-        </aside>
+        </HoloSurface>
       </div>
     </div>
   );

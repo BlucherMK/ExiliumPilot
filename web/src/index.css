@@ -1,37 +1,59 @@
 @import "tailwindcss";
 
 @theme {
-  /* GF2 Exilium / Elmo Tactical Industrial Palette */
-  --color-bg-base: #0e1013;
-  --color-bg-panel: #16191e;
-  --color-bg-elevated: #1e2229;
-  --color-bg-recessed: #111418;
-  --color-border-subtle: #272d36;
-  --color-border-strong: #394250;
+  /* Holographic Neural Flow v2 (GF2 Elmo x Optical Cyan Palette) */
+  --color-bg-base: #05080f;
+  --color-bg-panel: #0b111e;
+  --color-bg-elevated: #111b2e;
+  --color-bg-recessed: #070b14;
+  --color-border-subtle: rgba(148, 163, 184, 0.14);
+  --color-border-strong: rgba(148, 163, 184, 0.28);
 
-  --color-elmo-orange: #f26c1d;
-  --color-elmo-orange-bright: #ff8533;
-  --color-elmo-orange-dim: #c24f0c;
-  --color-optical-cyan: #2ed3ea;
-  --color-status-ok: #2cc98e;
-  --color-status-danger: #ef4444;
-  --color-status-warn: #f59e0b;
+  --color-elmo-orange: #ff7a1f;
+  --color-elmo-orange-bright: #ff9b4a;
+  --color-elmo-orange-dim: #c9560a;
+  --color-optical-cyan: #22d3ee;
+  --color-optical-sky: #38bdf8;
+  --color-status-ok: #34d399;
+  --color-status-danger: #f87171;
+  --color-status-warn: #fbbf24;
 
-  --color-ink-primary: #f1f3f5;
-  --color-ink-secondary: #b4bcc8;
-  --color-ink-muted: #8b95a5;
+  --color-ink-primary: #f1f5f9;
+  --color-ink-secondary: #cbd5e1;
+  --color-ink-muted: #94a3b8;
 
   /* 2-font discipline: crisp UI sans + tabular technical monospace */
   --font-sans: "HarmonyOS Sans SC", "MiSans", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+@property --beam-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --value {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
 :root {
   color-scheme: dark;
-  accent-color: var(--color-elmo-orange);
-  --scrollbar-thumb: #4b5563;
-  --scrollbar-track: #111418;
+  accent-color: var(--color-optical-cyan);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.32);
+  --scrollbar-track: #05080f;
   --ease-tactical: cubic-bezier(0.22, 1, 0.36, 1);
+  --in-oklab: ;
+  --in-oklch: ;
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+    --in-oklch: in oklch;
+  }
 }
 
 @layer base {
@@ -48,19 +70,19 @@
 
   body {
     background-color: var(--color-bg-base);
-    background-image:
-      linear-gradient(rgba(45, 53, 66, 0.24) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(45, 53, 66, 0.24) 1px, transparent 1px);
-    background-size: 48px 48px;
+    background-image: radial-gradient(
+      ellipse 85% 60% at 50% -10%,
+      rgba(34, 211, 238, 0.08),
+      transparent 70%
+    );
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.5;
     color: var(--color-ink-primary);
   }
 
-  /* Accessible focus reticle */
   :focus-visible {
-    outline: 2px solid var(--color-elmo-orange);
+    outline: 2px solid var(--color-optical-cyan);
     outline-offset: 2px;
   }
 
@@ -82,6 +104,7 @@
 
     ::-webkit-scrollbar-thumb {
       background: var(--scrollbar-thumb);
+      border-radius: 9999px;
     }
   }
 }
@@ -90,69 +113,163 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* GF2 45-degree chamfered industrial geometry */
-.chamfer-panel {
-  clip-path: polygon(
-    0 0,
-    calc(100% - 14px) 0,
-    100% 14px,
-    100% 100%,
-    14px 100%,
-    0 calc(100% - 14px)
+/* Smoked Frosted-Glass Holographic Panel + Cursor Spotlight */
+.holo-panel {
+  position: relative;
+  border-radius: 1rem;
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  background: linear-gradient(
+    180deg var(--in-oklab),
+    rgba(15, 23, 42, 0.68),
+    rgba(9, 14, 26, 0.78)
   );
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 12px 36px -12px rgba(2, 6, 18, 0.75);
+  isolation: isolate;
 }
 
-.chamfer-btn {
-  clip-path: polygon(
-    0 0,
-    calc(100% - 9px) 0,
-    100% 9px,
-    100% 100%,
-    9px 100%,
-    0 calc(100% - 9px)
+/* Cursor-reactive luminous spotlight glow inside panel */
+.holo-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    340px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(34, 211, 238, 0.11),
+    transparent 65%
   );
+  transition-property: opacity;
+  transition-duration: 220ms;
+  transition-timing-function: var(--ease-tactical);
+  z-index: 0;
 }
 
-.chamfer-sm {
-  clip-path: polygon(
-    0 0,
-    calc(100% - 6px) 0,
-    100% 6px,
-    100% 100%,
-    6px 100%,
-    0 calc(100% - 6px)
-  );
+.holo-panel:hover::before {
+  opacity: 1;
 }
 
-/* Restrained GF2 industrial hazard stripe for hard safety locks & F10 stop only */
+.holo-panel > :not([data-holo-bg]) {
+  position: relative;
+  z-index: 1;
+}
+
+/* Magic UI Border-Beam inspired rotating luminous energy perimeter */
+.holo-beam {
+  --beam-c1: rgba(34, 211, 238, 0.9);
+  --beam-c2: rgba(255, 122, 31, 0.85);
+}
+
+.holo-beam-cyan {
+  --beam-c1: rgba(34, 211, 238, 0.95);
+  --beam-c2: rgba(56, 189, 248, 0.7);
+}
+
+.holo-beam-orange {
+  --beam-c1: rgba(255, 122, 31, 0.95);
+  --beam-c2: rgba(34, 211, 238, 0.8);
+}
+
+.holo-beam-emerald {
+  --beam-c1: rgba(52, 211, 153, 0.95);
+  --beam-c2: rgba(34, 211, 238, 0.85);
+}
+
+.holo-beam-danger {
+  --beam-c1: rgba(248, 113, 113, 0.95);
+  --beam-c2: rgba(255, 122, 31, 0.85);
+}
+
+.holo-beam::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1.25px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--beam-angle),
+    transparent 0deg,
+    transparent 275deg,
+    var(--beam-c1) 318deg,
+    var(--beam-c2) 345deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  z-index: 2;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="on"] .holo-beam::after {
+    animation: holo-beam-spin 7.5s linear infinite;
+  }
+}
+
+@keyframes holo-beam-spin {
+  to {
+    --beam-angle: 360deg;
+  }
+}
+
+/* Flowing SVG cubic Bezier pulse animation */
+.neural-curve-pulse {
+  stroke-dasharray: 46 210;
+  stroke-dashoffset: 256;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="on"] .neural-curve-pulse {
+    animation: neural-flow-dash 3.2s linear infinite;
+  }
+
+  [data-motion="on"] .neural-curve-fast {
+    animation-duration: 1.7s;
+  }
+
+  [data-motion="on"] .neural-curve-slow {
+    stroke-dasharray: 64 380;
+    animation-duration: 5.8s;
+  }
+}
+
+@keyframes neural-flow-dash {
+  from {
+    stroke-dashoffset: 256;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Restrained hazard accent bar strictly for immutable V1 safety locks */
 .hazard-stripe {
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(239, 68, 68, 0.34) 0,
-    rgba(239, 68, 68, 0.34) 6px,
-    rgba(24, 16, 18, 0.5) 6px,
-    rgba(24, 16, 18, 0.5) 12px
+    rgba(248, 113, 113, 0.52) 0 5px,
+    rgba(15, 23, 42, 0.65) 5px 10px
   );
 }
 
-.hazard-stripe-orange {
-  background-image: repeating-linear-gradient(
-    -45deg,
-    rgba(242, 108, 29, 0.28) 0,
-    rgba(242, 108, 29, 0.28) 6px,
-    rgba(14, 16, 19, 0.45) 6px,
-    rgba(14, 16, 19, 0.45) 12px
-  );
-}
-
-/* Explicit-property brisk tactical transitions (never transition: all) */
+/* Explicit-property brisk transitions (never transition: all) */
 .tactical-transition {
-  transition-property: color, background-color, border-color, opacity, transform;
-  transition-duration: 160ms;
+  transition-property: color, background-color, border-color, opacity, transform, box-shadow;
+  transition-duration: 180ms;
   transition-timing-function: var(--ease-tactical);
 }
 
-/* WAI-ARIA tablist active indicator (border-based for forced-colors compatibility) */
+/* WAI-ARIA tablist glowing curved active underline */
 .elmo-tab {
   position: relative;
 }
@@ -161,16 +278,77 @@
   content: "";
   position: absolute;
   inset: auto 0 0 0;
-  border-block-end: 3px solid var(--color-elmo-orange);
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right var(--in-oklab),
+    var(--color-optical-cyan),
+    var(--color-elmo-orange)
+  );
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.55);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+/* Modern Web Guidance Native <progress> Circular Progress Ring */
+.progress-ring-wrapper {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+progress.progress-ring {
+  appearance: none;
+  --size: 56px;
+  --thickness: 5px;
+  --track-color: rgba(148, 163, 184, 0.16);
+  --fill-color: var(--color-optical-cyan);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--fill-color) calc(var(--value) * 1%),
+    var(--track-color) 0
+  );
+  background-clip: border-area;
+  border: var(--thickness) solid transparent;
+  background-origin: border-box;
+  transition: --value 0s ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  progress.progress-ring {
+    transition-duration: 0.45s;
   }
+}
+
+progress.progress-ring::-webkit-progress-bar,
+progress.progress-ring::-webkit-progress-value,
+progress.progress-ring::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+
+@supports not (background-clip: border-area) {
+  progress.progress-ring {
+    border: 0;
+    mask-image: radial-gradient(
+      transparent calc(50% - var(--thickness)),
+      black calc(50% - var(--thickness) + 0.5px)
+    );
+    -webkit-mask-image: radial-gradient(
+      transparent calc(50% - var(--thickness)),
+      black calc(50% - var(--thickness) + 0.5px)
+    );
+  }
+}
+
+@media (forced-colors: active) {
+  progress.progress-ring {
+    forced-color-adjust: none;
+    --fill-color: CanvasText;
+    --track-color: Canvas;
+  }
+}
+
+.progress-ring-content {
+  position: absolute;
 }

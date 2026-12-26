@@ -14,6 +14,7 @@ import {
   type EventLevel,
   type SnapshotEntry,
 } from "../api/client";
+import { HoloSurface } from "./HoloSurface";
 
 interface LogsSnapshotsPanelProps {
   events: EngineEvent[];
@@ -168,11 +169,11 @@ export function LogsSnapshotsPanel({
 
   return (
     <div className="space-y-6">
-      {/* Industrial Terminal Log Stream */}
-      <section className="border border-border-subtle bg-bg-panel">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-5 py-3.5">
+      {/* Holographic Terminal Event Stream */}
+      <HoloSurface className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <ScrollText className="h-4 w-4 text-elmo-orange" />
+            <ScrollText className="h-4 w-4 text-optical-cyan" />
             <h2 className="text-base font-semibold text-ink-primary">
               实时遥测事件流
             </h2>
@@ -185,7 +186,7 @@ export function LogsSnapshotsPanel({
             <div
               role="group"
               aria-label="日志级别过滤"
-              className="inline-flex border border-border-strong bg-bg-recessed p-0.5 text-[13px]"
+              className="inline-flex rounded-xl border border-white/12 bg-bg-recessed/80 p-0.5 text-[13px]"
             >
               {(["ALL", "INFO", "WARNING", "ERROR"] as const).map((lvl) => (
                 <button
@@ -193,9 +194,9 @@ export function LogsSnapshotsPanel({
                   type="button"
                   aria-pressed={levelFilter === lvl}
                   onClick={() => setLevelFilter(lvl)}
-                  className={`px-2.5 py-1 font-mono font-medium tactical-transition ${
+                  className={`rounded-lg px-2.5 py-1 font-mono font-medium tactical-transition ${
                     levelFilter === lvl
-                      ? "bg-elmo-orange text-bg-base font-semibold"
+                      ? "bg-gradient-to-r from-optical-cyan to-optical-sky text-bg-base font-semibold"
                       : "text-ink-secondary hover:text-ink-primary"
                   }`}
                 >
@@ -209,7 +210,7 @@ export function LogsSnapshotsPanel({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="过滤类别或关键词"
-              className="w-44 border border-border-strong bg-bg-recessed px-3 py-1.5 text-[13px] text-ink-primary placeholder:text-ink-muted focus:border-elmo-orange focus:outline-none"
+              className="w-44 rounded-xl border border-white/15 bg-bg-recessed/80 px-3 py-1.5 text-[13px] text-ink-primary placeholder:text-ink-muted focus:border-optical-cyan focus:outline-none"
             />
 
             <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-ink-secondary">
@@ -217,7 +218,7 @@ export function LogsSnapshotsPanel({
                 type="checkbox"
                 checked={autoScroll}
                 onChange={(e) => setAutoScroll(e.target.checked)}
-                className="h-4 w-4 accent-elmo-orange"
+                className="h-4 w-4 accent-optical-cyan"
               />
               自动滚动
             </label>
@@ -225,7 +226,7 @@ export function LogsSnapshotsPanel({
             <button
               type="button"
               onClick={() => void onRefreshEvents()}
-              className="inline-flex items-center gap-1.5 border border-border-strong bg-bg-elevated px-3 py-1.5 text-[13px] text-ink-secondary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[13px] text-ink-secondary tactical-transition hover:border-optical-cyan/60 hover:text-optical-cyan"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               刷新
@@ -234,7 +235,7 @@ export function LogsSnapshotsPanel({
             <button
               type="button"
               onClick={onClearEvents}
-              className="inline-flex items-center gap-1.5 border border-border-strong bg-bg-elevated px-3 py-1.5 text-[13px] text-ink-secondary tactical-transition hover:border-status-danger hover:text-status-danger"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[13px] text-ink-secondary tactical-transition hover:border-status-danger/60 hover:text-status-danger"
             >
               <Trash2 className="h-3.5 w-3.5" />
               清空视图
@@ -244,7 +245,7 @@ export function LogsSnapshotsPanel({
 
         <div
           ref={logContainerRef}
-          className="h-72 overflow-y-auto bg-bg-recessed p-2 font-mono text-[13px] leading-relaxed"
+          className="h-72 overflow-y-auto bg-bg-recessed/70 p-2 font-mono text-[13px] leading-relaxed"
         >
           {filteredEvents.length === 0 ? (
             <div className="py-12 text-center font-sans text-sm text-ink-muted">
@@ -254,7 +255,7 @@ export function LogsSnapshotsPanel({
             filteredEvents.map((ev, idx) => (
               <div
                 key={`${ev.timestamp}-${idx}`}
-                className="grid grid-cols-[auto_4.5rem_auto_1fr] items-baseline gap-3 border-b border-border-subtle/40 px-2.5 py-1.5 hover:bg-bg-elevated/40"
+                className="grid grid-cols-[auto_4.5rem_auto_1fr] items-baseline gap-3 border-b border-white/[0.05] px-2.5 py-1.5 hover:bg-white/[0.04]"
               >
                 <span className="text-ink-muted tabular-nums">
                   {new Date(ev.timestamp).toLocaleTimeString()}
@@ -275,13 +276,13 @@ export function LogsSnapshotsPanel({
             ))
           )}
         </div>
-      </section>
+      </HoloSurface>
 
       {/* Forensic Snapshots Inspector */}
-      <section className="border border-border-subtle bg-bg-panel">
-        <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-5 py-3.5">
+      <HoloSurface className="overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <ImageIcon className="h-4 w-4 text-optical-cyan" />
+            <ImageIcon className="h-4 w-4 text-elmo-orange" />
             <h2 className="text-base font-semibold text-ink-primary">
               脱敏现场取证快照
             </h2>
@@ -293,7 +294,7 @@ export function LogsSnapshotsPanel({
             type="button"
             disabled={loadingSnaps}
             onClick={() => void loadSnapshots()}
-            className="inline-flex items-center gap-1.5 border border-border-strong bg-bg-elevated px-3.5 py-1.5 text-[13px] text-ink-secondary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-1.5 text-[13px] text-ink-secondary tactical-transition hover:border-optical-cyan/60 hover:text-optical-cyan disabled:opacity-50"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             {loadingSnaps ? "加载中..." : "刷新快照"}
@@ -301,19 +302,19 @@ export function LogsSnapshotsPanel({
         </div>
 
         {snapError && (
-          <div className="m-4 border-l-4 border-status-danger bg-status-danger/12 px-4 py-2 text-[13px] text-red-200">
+          <div className="m-4 rounded-xl border border-status-danger/40 bg-status-danger/12 px-4 py-2 text-[13px] text-red-200">
             {snapError}
           </div>
         )}
 
-        <div className="grid grid-cols-1 divide-y divide-border-subtle lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+        <div className="grid grid-cols-1 divide-y divide-white/[0.08] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
           <div className="max-h-96 overflow-y-auto p-2 lg:col-span-3">
             {snapshots.length === 0 ? (
               <div className="px-3 py-10 text-center text-sm text-ink-muted">
                 暂无异常取证快照
               </div>
             ) : (
-              <ul className="divide-y divide-border-subtle/60">
+              <ul className="space-y-1">
                 {snapshots.map((snap) => {
                   const active = snap.id === selectedId;
                   const reason =
@@ -327,10 +328,10 @@ export function LogsSnapshotsPanel({
                       <button
                         type="button"
                         onClick={() => setSelectedId(snap.id)}
-                        className={`w-full border-l-[3px] px-3 py-2.5 text-left tactical-transition ${
+                        className={`w-full rounded-xl border px-3 py-2.5 text-left tactical-transition ${
                           active
-                            ? "border-l-elmo-orange bg-bg-elevated text-ink-primary"
-                            : "border-l-transparent text-ink-secondary hover:bg-bg-elevated/50 hover:text-ink-primary"
+                            ? "border-optical-cyan/40 bg-optical-cyan/12 text-ink-primary"
+                            : "border-transparent text-ink-secondary hover:bg-white/[0.04] hover:text-ink-primary"
                         }`}
                       >
                         <div className="truncate font-mono text-[13px] font-semibold">
@@ -357,7 +358,7 @@ export function LogsSnapshotsPanel({
             ) : (
               <>
                 {imgError && (
-                  <div className="border-l-4 border-status-danger bg-status-danger/12 px-4 py-2 text-[13px] text-red-200">
+                  <div className="rounded-xl border border-status-danger/40 bg-status-danger/12 px-4 py-2 text-[13px] text-red-200">
                     {imgError}
                   </div>
                 )}
@@ -367,7 +368,7 @@ export function LogsSnapshotsPanel({
                     <p className="font-mono text-[13px] font-medium text-ink-secondary">
                       raw.png
                     </p>
-                    <div className="overflow-hidden border border-border-strong bg-bg-recessed">
+                    <div className="overflow-hidden rounded-xl border border-white/12 bg-bg-recessed/80">
                       {rawImgUrl ? (
                         <img
                           src={rawImgUrl}
@@ -389,7 +390,7 @@ export function LogsSnapshotsPanel({
                     <p className="font-mono text-[13px] font-medium text-ink-secondary">
                       annotated.png
                     </p>
-                    <div className="overflow-hidden border border-border-strong bg-bg-recessed">
+                    <div className="overflow-hidden rounded-xl border border-white/12 bg-bg-recessed/80">
                       {annotatedImgUrl ? (
                         <img
                           src={annotatedImgUrl}
@@ -418,14 +419,14 @@ export function LogsSnapshotsPanel({
                       <button
                         type="button"
                         onClick={handleDownloadState}
-                        className="inline-flex items-center gap-1.5 border border-border-strong bg-bg-elevated px-3 py-1.5 text-[13px] text-ink-primary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[13px] text-ink-primary tactical-transition hover:border-optical-cyan/60 hover:text-optical-cyan"
                       >
                         <Download className="h-3.5 w-3.5" />
                         下载 JSON
                       </button>
                     )}
                   </div>
-                  <pre className="max-h-56 overflow-auto border border-border-subtle bg-bg-recessed p-3 font-mono text-[13px] leading-relaxed text-ink-secondary">
+                  <pre className="max-h-56 overflow-auto rounded-xl border border-white/10 bg-bg-recessed/80 p-3 font-mono text-[13px] leading-relaxed text-ink-secondary">
                     {selectedSnapshot.state
                       ? JSON.stringify(selectedSnapshot.state, null, 2)
                       : "无 state.json"}
@@ -435,7 +436,7 @@ export function LogsSnapshotsPanel({
             )}
           </div>
         </div>
-      </section>
+      </HoloSurface>
     </div>
   );
 }

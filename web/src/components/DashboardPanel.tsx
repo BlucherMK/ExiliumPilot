@@ -21,6 +21,8 @@ import {
 } from "../api/client";
 import elmoBannerUrl from "../assets/elmo-command-banner.jpg";
 import type { ConnectionState } from "../hooks/useEngineStream";
+import { HoloSurface } from "./HoloSurface";
+import { NeuralPipelineCurves } from "./TacticalIcons";
 
 interface DashboardPanelProps {
   status: EngineStatusPayload | null;
@@ -32,7 +34,7 @@ interface DashboardPanelProps {
 }
 
 const STATUS_META: Record<TaskStatus, { label: string; color: string }> = {
-  IDLE: { label: "待命就绪", color: "text-ink-secondary" },
+  IDLE: { label: "待命就绪", color: "text-optical-cyan" },
   RUNNING: { label: "任务执行中", color: "text-status-ok" },
   PAUSED_NEEDS_INTERVENTION: {
     label: "已暂停，等待人工介入",
@@ -139,7 +141,10 @@ export function DashboardPanel({
       return;
     }
     if (Number.isNaN(parsedCycles) || parsedCycles < 1 || parsedCycles > 50) {
-      setSaveFeedback({ kind: "error", text: "单目标最大补刷轮次必须在 1 到 50 之间" });
+      setSaveFeedback({
+        kind: "error",
+        text: "单目标最大补刷轮次必须在 1 到 50 之间",
+      });
       return;
     }
     if (Number.isNaN(parsedFloor) || parsedFloor < 0) {
@@ -213,11 +218,19 @@ export function DashboardPanel({
   const task = status?.task;
   const sec = status?.security;
   const statusInfo = STATUS_META[taskStatus];
+  const heroBeamTone =
+    taskStatus === "ERROR"
+      ? "danger"
+      : isBusyTask
+        ? "emerald"
+        : taskStatus === "PAUSED_NEEDS_INTERVENTION"
+          ? "orange"
+          : "cyan";
 
   return (
     <div className="space-y-6">
       {win?.elevated_mismatch && (
-        <div className="flex items-start gap-3 border-l-4 border-status-danger bg-status-danger/12 px-4 py-3 text-sm text-red-100">
+        <div className="flex items-start gap-3 rounded-2xl border border-status-danger/45 bg-status-danger/12 px-4 py-3 text-sm text-red-100 backdrop-blur-md">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-status-danger" />
           <div>
             <p className="font-semibold">检测到 Windows 权限级别不一致</p>
@@ -228,86 +241,112 @@ export function DashboardPanel({
         </div>
       )}
 
-      {/* Compact Elmo Command Masthead Strip (keeps live workspace immediately visible) */}
-      <section className="chamfer-panel relative overflow-hidden border border-border-subtle bg-bg-panel">
+      {/* Holographic Neural Command Stage with Animated Border Beam & Bezier Topology */}
+      <HoloSurface
+        beam
+        beamTone={heroBeamTone}
+        className="overflow-hidden"
+      >
         <img
           src={elmoBannerUrl}
           alt=""
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-55"
+          data-holo-bg=""
+          className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover object-right opacity-25 mix-blend-luminosity"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-bg-panel via-bg-panel/92 to-bg-panel/35"
+          data-holo-bg=""
+          className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-r from-[#070d1c]/95 via-[#070d1c]/82 to-[#070d1c]/55"
         />
 
-        <div className="relative flex flex-wrap items-center justify-between gap-4 px-6 py-5">
-          <div className="space-y-1">
-            <h1 className="text-xl font-bold tracking-tight text-ink-primary">
-              艾莫号作战指挥态势
-            </h1>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-secondary">
-              <span>
-                引擎状态：
-                <strong className={`font-semibold ${statusInfo.color}`}>
-                  {statusInfo.label}
-                </strong>
-              </span>
-              <span className="hidden text-border-strong sm:inline" aria-hidden="true">|</span>
-              <span>
-                当前任务：
-                <strong className="font-mono text-ink-primary">
-                  {task?.current_task ?? "无运行任务"}
-                </strong>
-              </span>
-              <span className="hidden text-border-strong sm:inline" aria-hidden="true">|</span>
-              <span>
-                页面定位：
-                <strong className="font-mono text-optical-cyan">
-                  {task?.current_page ?? "UNKNOWN"}
-                </strong>
-              </span>
+        <div className="relative space-y-5 p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <h1 className="text-xl font-bold tracking-tight text-ink-primary">
+                艾莫号全息指挥态势
+              </h1>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-secondary">
+                <span>
+                  引擎状态：
+                  <strong className={`font-semibold ${statusInfo.color}`}>
+                    {statusInfo.label}
+                  </strong>
+                </span>
+                <span
+                  className="hidden text-white/20 sm:inline"
+                  aria-hidden="true"
+                >
+                  /
+                </span>
+                <span>
+                  当前任务：
+                  <strong className="font-mono text-ink-primary">
+                    {task?.current_task ?? "无运行任务"}
+                  </strong>
+                </span>
+                <span
+                  className="hidden text-white/20 sm:inline"
+                  aria-hidden="true"
+                >
+                  /
+                </span>
+                <span>
+                  页面定位：
+                  <strong className="font-mono text-optical-cyan">
+                    {task?.current_page ?? "UNKNOWN"}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void onRefreshStatus()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-4 py-2 text-[13px] font-medium text-ink-primary tactical-transition hover:border-optical-cyan/60 hover:bg-optical-cyan/10 hover:text-optical-cyan"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                刷新遥测
+              </button>
+
+              {taskStatus === "PAUSED_NEEDS_INTERVENTION" && (
+                <button
+                  type="button"
+                  disabled={isReadonly || actionBusy}
+                  onClick={() => void handleResume()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 px-4 py-2 text-[13px] font-semibold text-bg-base shadow-[0_0_20px_-4px_rgba(52,211,153,0.6)] tactical-transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  恢复任务
+                </button>
+              )}
+
+              {isBusyTask && (
+                <button
+                  type="button"
+                  disabled={isReadonly || actionBusy}
+                  onClick={() => void handleStop()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-500 px-4 py-2 text-[13px] font-semibold text-white shadow-[0_0_20px_-4px_rgba(248,113,113,0.6)] tactical-transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  停止当前任务
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => void onRefreshStatus()}
-              className="chamfer-sm inline-flex items-center gap-1.5 border border-border-strong bg-bg-panel/90 px-3.5 py-2 text-[13px] font-medium text-ink-primary tactical-transition hover:border-elmo-orange hover:text-elmo-orange-bright"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              刷新遥测
-            </button>
-
-            {taskStatus === "PAUSED_NEEDS_INTERVENTION" && (
-              <button
-                type="button"
-                disabled={isReadonly || actionBusy}
-                onClick={() => void handleResume()}
-                className="chamfer-btn inline-flex items-center gap-1.5 bg-status-ok px-4 py-2 text-[13px] font-semibold text-bg-base tactical-transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Play className="h-3.5 w-3.5" />
-                恢复任务
-              </button>
-            )}
-
-            {isBusyTask && (
-              <button
-                type="button"
-                disabled={isReadonly || actionBusy}
-                onClick={() => void handleStop()}
-                className="chamfer-btn inline-flex items-center gap-1.5 bg-status-danger px-4 py-2 text-[13px] font-semibold text-white tactical-transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Square className="h-3.5 w-3.5" />
-                停止当前任务
-              </button>
-            )}
-          </div>
+          {/* Live Cubic Bezier Pipeline Curves (4 real engine stages) */}
+          <NeuralPipelineCurves
+            windowBound={Boolean(win && win.hwnd !== 0)}
+            currentPage={task?.current_page ?? "UNKNOWN"}
+            taskStatus={taskStatus}
+            dryRun={status?.safety.dry_run ?? false}
+          />
         </div>
 
         {(task?.last_result || task?.error_message || actionError) && (
-          <div className="relative border-t border-border-subtle/80 bg-bg-recessed/85 px-6 py-2.5 text-[13px]">
+          <div className="relative border-t border-white/[0.08] bg-bg-recessed/75 px-6 py-2.5 text-[13px]">
             {actionError || task?.error_message ? (
               <p className="font-mono text-red-300">
                 {actionError ?? task?.error_message}
@@ -318,7 +357,9 @@ export function DashboardPanel({
                   <span className="font-mono font-semibold text-elmo-orange-bright">
                     [{task.last_result.outcome}]
                   </span>
-                  <span className="text-ink-primary">{task.last_result.summary}</span>
+                  <span className="text-ink-primary">
+                    {task.last_result.summary}
+                  </span>
                   {task.started_at && (
                     <span className="ml-auto font-mono text-ink-muted tabular-nums">
                       {new Date(task.started_at).toLocaleString()}
@@ -329,13 +370,13 @@ export function DashboardPanel({
             )}
           </div>
         )}
-      </section>
+      </HoloSurface>
 
-      {/* Architectural 1px-divided Telemetry Matrix (zero nested card-in-card cages) */}
-      <section className="border border-border-subtle bg-bg-panel">
-        <div className="flex items-center justify-between border-b border-border-subtle px-5 py-3.5">
+      {/* Frosted Glass 1px-divided Telemetry Matrix */}
+      <HoloSurface>
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <Monitor className="h-4 w-4 text-elmo-orange" />
+            <Monitor className="h-4 w-4 text-optical-cyan" />
             <h2 className="text-base font-semibold text-ink-primary">
               客户端窗口绑定与底层驱动
             </h2>
@@ -345,7 +386,7 @@ export function DashboardPanel({
           </span>
         </div>
 
-        <dl className="grid grid-cols-1 divide-y divide-border-subtle sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
+        <dl className="grid grid-cols-1 divide-y divide-white/[0.08] sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
           <div className="px-5 py-4">
             <dt className="text-[13px] text-ink-muted">绑定窗口标题</dt>
             <dd className="mt-1 truncate font-mono text-sm font-medium text-ink-primary">
@@ -354,7 +395,7 @@ export function DashboardPanel({
           </div>
           <div className="px-5 py-4">
             <dt className="text-[13px] text-ink-muted">客户区分辨率</dt>
-            <dd className="mt-1 font-mono text-sm font-semibold tabular-nums text-elmo-orange-bright">
+            <dd className="mt-1 font-mono text-sm font-semibold tabular-nums text-optical-cyan">
               {win ? `${win.client_width} × ${win.client_height}` : "-"}
             </dd>
           </div>
@@ -368,18 +409,18 @@ export function DashboardPanel({
             <dt className="text-[13px] text-ink-muted">Per-Monitor DPI</dt>
             <dd
               className={`mt-1 font-mono text-sm font-semibold ${
-                win?.dpi_aware ? "text-status-ok" : "text-elmo-orange"
+                win?.dpi_aware ? "text-status-ok" : "text-elmo-orange-bright"
               }`}
             >
               {win ? (win.dpi_aware ? "已启用缩放对齐" : "未启用") : "-"}
             </dd>
           </div>
         </dl>
-      </section>
+      </HoloSurface>
 
       {/* Safety Policy & Immutable V1 Hard Locks */}
-      <section className="border border-border-subtle bg-bg-panel">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-5 py-3.5">
+      <HoloSurface>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <ShieldAlert className="h-4 w-4 text-status-danger" />
             <h2 className="text-base font-semibold text-ink-primary">
@@ -393,9 +434,9 @@ export function DashboardPanel({
           )}
         </div>
 
-        {/* Immutable Hard Locks with restrained GF2 hazard stripe */}
-        <div className="border-b border-border-subtle bg-bg-recessed">
-          <div className="grid grid-cols-1 divide-y divide-border-subtle md:grid-cols-3 md:divide-x md:divide-y-0">
+        {/* Immutable Hard Locks */}
+        <div className="border-b border-white/[0.08] bg-bg-recessed/55">
+          <div className="grid grid-cols-1 divide-y divide-white/[0.08] md:grid-cols-3 md:divide-x md:divide-y-0">
             {LOCKED_INVARIANTS.map((item) => (
               <div
                 key={item.key}
@@ -403,10 +444,7 @@ export function DashboardPanel({
                 aria-readonly="true"
                 className="flex items-stretch"
               >
-                <span
-                  aria-hidden="true"
-                  className="hazard-stripe w-2 shrink-0"
-                />
+                <span aria-hidden="true" className="hazard-stripe w-1.5 shrink-0" />
                 <div className="flex flex-1 items-start gap-3 px-4 py-3.5">
                   <Lock className="mt-0.5 h-4 w-4 shrink-0 text-status-danger" />
                   <div>
@@ -440,7 +478,7 @@ export function DashboardPanel({
                   setMinGoldReserve(e.target.value);
                   setFormDirty(true);
                 }}
-                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 font-mono text-sm tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full rounded-xl border border-white/15 bg-bg-recessed/70 px-3.5 py-2 font-mono text-sm tabular-nums text-ink-primary tactical-transition focus:border-optical-cyan focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
               />
             </label>
 
@@ -458,7 +496,7 @@ export function DashboardPanel({
                   setMaxFarmCycles(e.target.value);
                   setFormDirty(true);
                 }}
-                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 font-mono text-sm tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full rounded-xl border border-white/15 bg-bg-recessed/70 px-3.5 py-2 font-mono text-sm tabular-nums text-ink-primary tactical-transition focus:border-optical-cyan focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
               />
             </label>
 
@@ -475,12 +513,12 @@ export function DashboardPanel({
                   setStaminaFloor(e.target.value);
                   setFormDirty(true);
                 }}
-                className="w-full border border-border-strong bg-bg-recessed px-3 py-2 font-mono text-sm tabular-nums text-ink-primary focus:border-elmo-orange focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="w-full rounded-xl border border-white/15 bg-bg-recessed/70 px-3.5 py-2 font-mono text-sm tabular-nums text-ink-primary tactical-transition focus:border-optical-cyan focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
               />
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/[0.08] pt-4">
             <div className="flex flex-wrap items-center gap-6">
               <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-ink-primary">
                 <input
@@ -491,7 +529,7 @@ export function DashboardPanel({
                     setAllowAutoFarm(e.target.checked);
                     setFormDirty(true);
                   }}
-                  className="h-4 w-4 accent-elmo-orange disabled:cursor-not-allowed disabled:opacity-50"
+                  className="h-4 w-4 accent-optical-cyan disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <span>材料不足时自动切换补给本刷取</span>
               </label>
@@ -505,7 +543,7 @@ export function DashboardPanel({
                     setDryRun(e.target.checked);
                     setFormDirty(true);
                   }}
-                  className="h-4 w-4 accent-elmo-orange disabled:cursor-not-allowed disabled:opacity-50"
+                  className="h-4 w-4 accent-optical-cyan disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <span>演练模式（仅识别规划，拦截真实键鼠输入）</span>
               </label>
@@ -531,7 +569,7 @@ export function DashboardPanel({
               <button
                 type="submit"
                 disabled={controlsDisabled || saving}
-                className="chamfer-btn inline-flex items-center gap-2 bg-elmo-orange px-5 py-2 text-sm font-semibold text-bg-base tactical-transition hover:bg-elmo-orange-bright disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-gradient-to-r from-elmo-orange to-elmo-orange-bright px-5 py-2 text-sm font-semibold text-bg-base shadow-[0_0_22px_-4px_rgba(255,122,31,0.65)] tactical-transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Save className="h-4 w-4" />
                 {saving ? "保存中..." : "应用策略"}
@@ -539,21 +577,25 @@ export function DashboardPanel({
             </div>
           </div>
         </form>
-      </section>
+      </HoloSurface>
 
       {/* LAN Access & Bearer Token */}
-      <section className="border border-border-subtle bg-bg-panel">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-5 py-3.5">
+      <HoloSurface>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <KeyRound className="h-4 w-4 text-elmo-orange" />
+            <KeyRound className="h-4 w-4 text-optical-cyan" />
             <h2 className="text-base font-semibold text-ink-primary">
               局域网访问令牌
             </h2>
           </div>
           <div className="flex items-center gap-3 font-mono text-[13px] text-ink-secondary">
             <span>{sec?.host ?? "127.0.0.1"}</span>
-            <span className="text-border-strong">/</span>
-            <span className={authRequired ? "text-elmo-orange-bright" : "text-status-ok"}>
+            <span className="text-white/20">/</span>
+            <span
+              className={
+                authRequired ? "text-elmo-orange-bright" : "text-status-ok"
+              }
+            >
               {authRequired ? "需要令牌校验" : "本机回环直连"}
             </span>
           </div>
@@ -571,12 +613,12 @@ export function DashboardPanel({
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
             placeholder="仅远程局域网连接时需要填写 Bearer Token（保存在当前会话）"
-            className="flex-1 border border-border-strong bg-bg-recessed px-3 py-2 font-mono text-[13px] text-ink-primary placeholder:text-ink-muted focus:border-elmo-orange focus:outline-none"
+            className="flex-1 rounded-xl border border-white/15 bg-bg-recessed/70 px-3.5 py-2 font-mono text-[13px] text-ink-primary placeholder:text-ink-muted tactical-transition focus:border-optical-cyan focus:outline-none"
           />
           <div className="flex items-center gap-2">
             <button
               type="submit"
-              className="chamfer-sm border border-elmo-orange/70 bg-elmo-orange/15 px-4 py-2 text-[13px] font-semibold text-elmo-orange-bright tactical-transition hover:bg-elmo-orange/25"
+              className="rounded-xl border border-optical-cyan/45 bg-optical-cyan/12 px-4 py-2 text-[13px] font-semibold text-optical-cyan tactical-transition hover:bg-optical-cyan/22"
             >
               应用重连
             </button>
@@ -586,13 +628,13 @@ export function DashboardPanel({
                 setTokenInput("");
                 onApplyToken("");
               }}
-              className="border border-border-strong bg-bg-elevated px-3.5 py-2 text-[13px] text-ink-secondary tactical-transition hover:text-ink-primary"
+              className="rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-2 text-[13px] text-ink-secondary tactical-transition hover:text-ink-primary"
             >
               清除
             </button>
           </div>
         </form>
-      </section>
+      </HoloSurface>
     </div>
   );
 }
